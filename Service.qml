@@ -8,7 +8,8 @@ import qs.Ui
 import "model.js" as Model
 
 // Owns the state (per-monitor assignments, favorites, auto-change), the
-// downloads, and the layer that draws each monitor's picture.
+// downloads, and the layer that draws each monitor's picture. Lock screen
+// pictures go to lock.json, which the patched lock screen (lockscreen/) reads.
 //
 // The pictures sit on the Bottom layer, one above Omarchy's own background,
 // with no input region. A monitor without an assignment shows the theme
@@ -32,6 +33,9 @@ Item {
   property var filters: Model.defaultFilters()
   property var localItems: []
   property string status: ""
+  property var lock: ({ monitors: {}, keys: {}, blur: true })
+  property bool lockLoaded: false
+  property bool lockInstalled: false
 
   property var queue: []
   property var requestSeq: ({})
@@ -114,7 +118,59 @@ Item {
     save()
   }
 
+  // ---- lock screen
+
+  function loadLock(text) {
+    var raw = {}
+    if (String(text || "").trim() !== "") {
+      try {
+        raw = JSON.parse(text)
+      } catch (e) {
+        console.warn("local.wallpaper: lock.json is corrupt, starting empty:", e)
+        status = "Saved lock screen settings were unreadable"
+      }
+    }
+    lock = Model.sanitizeLock(raw)
+    lockLoaded = true
+  }
+
+  function saveLock(next) {
+    if (!lockLoaded) return
+    lock = next
+    lockFile.setText(JSON.stringify(next, null, 2) + "\n")
+  }
+
+  // path "" clears the monitor, which then shows Omarchy's background.
+  function assignLock(name, path, key) {
+    var monitors = Object.assign({}, lock.monitors)
+    var keys = Object.assign({}, lock.keys)
+    if (path) {
+      monitors[name] = path
+      keys[name] = key
+    } else {
+      delete monitors[name]
+      delete keys[name]
+    }
+    saveLock({ monitors: monitors, keys: keys, blur: lock.blur })
+  }
+
+  function setLockBlur(blur) {
+    saveLock({ monitors: lock.monitors, keys: lock.keys, blur: blur })
+  }
+
+  function previewLock() {
+    Quickshell.execDetached(["omarchy-shell", "lock", "preview"])
+  }
+
+  function refreshLockInstalled() {
+    if (!lockCheck.running) lockCheck.running = true
+  }
+
   // ---- applying
+
+  function seqName(name, toLock) {
+    return toLock ? "lock:" + name : name
+  }
 
   function nextSeq(name) {
     var seq = Object.assign({}, requestSeq)
@@ -133,19 +189,30 @@ Item {
     save()
   }
 
+  function put(target, path, key) {
+    if (target.lock) assignLock(target.name, path, key)
+    else assign(target.name, path, key)
+  }
+
+  function describe(targets) {
+    return (targets[0].lock ? "lock screen of " : "") + targets.map(function(t) { return t.name }).join(", ")
+  }
+
   // Returns false when the item cannot be applied.
-  function apply(names, item) {
-    var targets = names.map(function(name) { return { name: name, seq: nextSeq(name) } })
+  function apply(names, item, toLock) {
+    var targets = names.map(function(name) {
+      return { name: name, lock: toLock === true, seq: nextSeq(seqName(name, toLock)) }
+    })
     if (item.kind === "local") {
       if (!Model.isImagePath(item.path)) return false
-      targets.forEach(function(t) { assign(t.name, item.path, item.key) })
-      status = "Set on " + names.join(", ")
+      targets.forEach(function(t) { put(t, item.path, item.key) })
+      status = "Set on " + describe(targets)
       return true
     }
     var file = Model.fileNameFor(item.full)
     if (!file) return false
     queue = queue.concat([{ url: item.full, dest: downloadDir + "/" + file, key: item.key, targets: targets }])
-    status = "Downloading for " + names.join(", ") + "…"
+    status = "Downloading for " + describe(targets) + "…"
     startDownload()
     return true
   }
@@ -163,7 +230,15 @@ Item {
     download.running = true
   }
 
-  function reset(names) {
+  function reset(names, toLock) {
+    if (toLock) {
+      names.forEach(function(name) {
+        nextSeq(seqName(name, true))
+        assignLock(name, "", "")
+      })
+      status = "Default lock screen on " + names.join(", ")
+      return
+    }
     var next = Object.assign({}, assignments)
     var keys = Object.assign({}, assignedKeys)
     names.forEach(function(name) {
@@ -234,12 +309,35 @@ Item {
   Component.onCompleted: {
     makeStateDir.running = true
     refreshLocal()
+    refreshLockInstalled()
   }
 
   Process {
     id: makeStateDir
     command: ["mkdir", "-p", root.stateDir, root.libraryDir]
-    onExited: stateFile.path = root.stateDir + "/state.json"
+    onExited: {
+      stateFile.path = root.stateDir + "/state.json"
+      lockFile.path = root.stateDir + "/lock.json"
+    }
+  }
+
+  FileView {
+    id: lockFile
+    printErrors: false
+    onLoaded: if (!root.lockLoaded) root.loadLock(text())
+    onLoadFailed: function(error) {
+      if (root.lockLoaded) return
+      if (error === FileViewError.FileNotFound) root.loadLock("")
+      else root.status = "Cannot read lock screen settings; they will not be saved"
+    }
+    onSaveFailed: root.status = "Could not save lock screen settings"
+  }
+
+  // Only the patched lock screen reports wallpaperPatch.
+  Process {
+    id: lockCheck
+    command: ["bash", "-c", "omarchy-shell lock status | jq -e '.wallpaperPatch == true' >/dev/null"]
+    onExited: function(exitCode) { root.lockInstalled = exitCode === 0 }
   }
 
   FileView {
@@ -265,9 +363,9 @@ Item {
       if (exitCode === 0) {
         job.targets.forEach(function(t) {
           // A later choice for this monitor wins over a slower download.
-          if (root.requestSeq[t.name] === t.seq) root.assign(t.name, job.dest, job.key)
+          if (root.requestSeq[root.seqName(t.name, t.lock)] === t.seq) root.put(t, job.dest, job.key)
         })
-        root.status = "Set on " + job.targets.map(function(t) { return t.name }).join(", ")
+        root.status = "Set on " + root.describe(job.targets)
         root.refreshLocal()
       } else {
         console.warn("local.wallpaper: download failed:", downloadError.text)
@@ -317,13 +415,26 @@ Item {
       return "ok"
     }
 
+    function setLock(monitor: string, path: string): string {
+      if (root.screenNames().indexOf(monitor) < 0) return "unknown monitor"
+      var item = Model.localItem(path)
+      return item && root.apply([monitor], item, true) ? "ok" : "not an image path"
+    }
+
+    function resetLock(monitor: string): string {
+      if (root.screenNames().indexOf(monitor) < 0) return "unknown monitor"
+      root.reset([monitor], true)
+      return "ok"
+    }
+
     function next(): string {
       root.rotateNow()
       return "ok"
     }
 
     function state(): string {
-      return JSON.stringify({ assignments: root.assignments, rotate: root.rotate,
+      return JSON.stringify({ assignments: root.assignments, lock: root.lock.monitors,
+        lockBlur: root.lock.blur, lockInstalled: root.lockInstalled, rotate: root.rotate,
         favorites: root.favorites.length, local: root.localItems.length, status: root.status })
     }
   }

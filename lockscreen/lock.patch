@@ -1,0 +1,123 @@
+--- a/Service.qml
++++ b/Service.qml
+@@ -56,6 +56,33 @@
+   // The wallpaper file's mtime and size. The lock caches its wallpaper by
+   // version, so a file overwritten in place must bump the version too.
+   property string backgroundSignature: ""
++  // wallpaper-patch: per-monitor lock pictures chosen in local.wallpaper.
++  // A monitor without one keeps Omarchy's background.
++  property var ownPictures: ({})
++  property bool ownBlur: true
++
++  function lockPathFor(screen) {
++    var path = screen ? ownPictures[screen.name] : ""
++    return typeof path === "string" && path !== "" ? path : backgroundPath
++  }
++
++  function loadOwnPictures(text) {
++    var pictures = {}
++    var blur = true
++    try {
++      var data = JSON.parse(text)
++      var monitors = (data && data.monitors) || {}
++      for (var name in monitors) {
++        var path = monitors[name]
++        if (typeof path === "string" && path.charAt(0) === "/" && /\.(jpe?g|png|webp)$/i.test(path)) pictures[name] = path
++      }
++      blur = !(data && data.blur === false)
++    } catch (e) {
++      console.warn("lock: ignoring unreadable lock.json:", e)
++    }
++    ownPictures = pictures
++    ownBlur = blur
++  }
+   property string lastEvent: "init"
+   property string lastEventAt: ""
+   readonly property bool videoBackground: Util.isVideoPath(backgroundPath)
+@@ -140,6 +167,7 @@
+   }
+ 
+   function refreshBackground() {
++    ownSettings.reload()
+     if (!readlinkProc.running) readlinkProc.running = true
+   }
+ 
+@@ -508,7 +536,8 @@
+       LockView {
+         id: lockView
+         anchors.fill: parent
+-        backgroundPath: root.backgroundPath
++        backgroundPath: root.lockPathFor(lockSurface.screen)
++        blurred: root.ownBlur
+         videoPosterPath: root.videoPosterPath
+         backgroundVersion: root.backgroundVersion
+         fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
+@@ -544,7 +573,8 @@
+ 
+     LockView {
+       anchors.fill: parent
+-      backgroundPath: root.backgroundPath
++      backgroundPath: root.lockPathFor(previewWindow.screen)
++      blurred: root.ownBlur
+       videoPosterPath: root.videoPosterPath
+       backgroundVersion: root.backgroundVersion
+       fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
+@@ -621,7 +651,8 @@
+     Image {
+       required property var modelData
+       visible: false
+-      source: root.lockWallpaperUrl
++      source: root.lockPathFor(modelData) === root.backgroundPath ? root.lockWallpaperUrl
++        : Util.fileUrl(root.lockPathFor(modelData)) + (root.backgroundVersion ? "?v=" + root.backgroundVersion : "")
+       sourceSize.width: modelData.width
+       sourceSize.height: modelData.height
+       fillMode: Image.PreserveAspectCrop
+@@ -872,6 +903,16 @@
+     checkStrandedLock()
+   }
+ 
++  FileView {
++    id: ownSettings
++    path: root.home + "/.local/state/local.wallpaper/lock.json"
++    watchChanges: true
++    printErrors: false
++    onLoaded: root.loadOwnPictures(text())
++    onLoadFailed: root.loadOwnPictures("{}")
++    onFileChanged: reload()
++  }
++
+   ShellIpc {
+     target: "lock"
+ 
+@@ -889,6 +930,7 @@
+ 
+     function status(): string {
+       return JSON.stringify({
++        wallpaperPatch: true,
+         locked: root.currentlyLocked(),
+         requested: root.lockRequested,
+         pending: root.pendingSessionLock,
+--- a/LockView.qml
++++ b/LockView.qml
+@@ -17,6 +17,7 @@
+   property int failedAttempts: 0
+   property bool inputEnabled: true
+   property bool loadBackground: true
++  property bool blurred: true
+   property string passwordText: ""
+   property bool syncingPasswordText: false
+ 
+@@ -125,11 +126,11 @@
+       anchors.fill: wallpaper
+       source: wallpaper
+       autoPaddingEnabled: false
+-      blurEnabled: root.loadBackground && wallpaper.ready
++      blurEnabled: root.blurred && root.loadBackground && wallpaper.ready
+       blur: 1.0
+       blurMax: 128
+       blurMultiplier: 1.25
+-      contrast: -0.08
++      contrast: root.blurred ? -0.08 : 0
+     }
+ 
+     MouseArea {

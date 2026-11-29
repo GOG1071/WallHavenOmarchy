@@ -110,17 +110,30 @@ function sanitizeFavorite(raw) {
   return wallhavenItem({ id: id, full: raw.full, thumb: raw.thumb, resolution: raw.resolution })
 }
 
-function sanitizeState(raw) {
-  var data = raw && typeof raw === "object" ? raw : {}
+// Monitor name to picture path, plus which search result each one came from.
+function sanitizeAssignments(paths, itemKeys) {
   var assignments = {}
   var assignedKeys = {}
-  var source = data.assignments && typeof data.assignments === "object" ? data.assignments : {}
-  var keys = data.assignedKeys && typeof data.assignedKeys === "object" ? data.assignedKeys : {}
+  var source = paths && typeof paths === "object" ? paths : {}
+  var keys = itemKeys && typeof itemKeys === "object" ? itemKeys : {}
   Object.keys(source).forEach(function(name) {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(name) || !isImagePath(source[name])) return
     assignments[name] = source[name]
     assignedKeys[name] = typeof keys[name] === "string" ? keys[name] : "file:" + source[name]
   })
+  return { assignments: assignments, assignedKeys: assignedKeys }
+}
+
+// lock.json, which the patched lock screen reads: monitors and blur.
+function sanitizeLock(raw) {
+  var data = raw && typeof raw === "object" ? raw : {}
+  var clean = sanitizeAssignments(data.monitors, data.keys)
+  return { monitors: clean.assignments, keys: clean.assignedKeys, blur: data.blur !== false }
+}
+
+function sanitizeState(raw) {
+  var data = raw && typeof raw === "object" ? raw : {}
+  var assigned = sanitizeAssignments(data.assignments, data.assignedKeys)
   var favorites = (Array.isArray(data.favorites) ? data.favorites : [])
     .slice(0, MAX_FAVORITES).map(sanitizeFavorite).filter(Boolean)
   var rotate = data.rotate || {}
@@ -130,8 +143,8 @@ function sanitizeState(raw) {
     if (typeof saved[key] === typeof filters[key]) filters[key] = saved[key]
   })
   return {
-    assignments: assignments,
-    assignedKeys: assignedKeys,
+    assignments: assigned.assignments,
+    assignedKeys: assigned.assignedKeys,
     favorites: favorites,
     rotate: {
       minutes: ROTATE_MINUTES.indexOf(rotate.minutes) >= 0 ? rotate.minutes : 0,

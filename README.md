@@ -21,20 +21,39 @@ Plugins run unsandboxed inside the Omarchy shell, so read the code before instal
 - Tabs: Wallhaven search, Favorites, Local (images in ~/WallPaper, up to 3 folders deep).
 - Auto-change draws from Favorites, Local, or the current search.
 
+## Lock screen
+Optional. Gives each monitor its own lock picture, with blur on or off:
+
+    ~/.config/omarchy/plugins/local.wallpaper/lockscreen/lockscreen.sh install
+
+Then pick "Lock screen" in the panel. It clones Omarchy's lock screen into
+`~/.config/omarchy/plugins/<user>.lock/` and applies `lockscreen/lock.patch`, which changes
+only the picture and the blur, not the password or fingerprint code.
+
+- The clone does not follow Omarchy updates. A post-update hook warns when the original
+  changes; run `lockscreen.sh install` again.
+- `lockscreen.sh uninstall` returns to Omarchy's lock screen.
+- If the lock screen ever misbehaves: press Ctrl+Alt+F3, log in, then run
+  `~/.config/omarchy/plugins/local.wallpaper/lockscreen/lockscreen.sh rescue`,
+  and go back with Ctrl+Alt+F1 (or F2).
+- Uninstall the lock screen before removing this plugin.
+
 ## Files
 - Downloads: ~/WallPaper/wallhaven/ (never deleted automatically)
-- Settings: ~/.local/state/local.wallpaper/state.json
+- Settings: ~/.local/state/local.wallpaper/state.json (lock screen: lock.json)
 
 ## Commands
     omarchy-shell shell toggle local.wallpaper '{}'   # open or close the panel
     omarchy-shell localwallpaper set DP-1 /path/to/image.jpg
     omarchy-shell localwallpaper reset DP-1           # back to the theme wallpaper
+    omarchy-shell localwallpaper setLock DP-1 /path/to/image.jpg
+    omarchy-shell localwallpaper resetLock DP-1
     omarchy-shell localwallpaper next
     omarchy-shell localwallpaper state
 
 ## Limits
 - Pictures are drawn above Omarchy's background, so theme switches do not replace them.
-- The lock screen still shows the theme wallpaper.
+- Without the lock screen step, the lock screen shows the theme wallpaper.
 - Still images only (jpg, png, webp). Wallhaven allows 45 searches a minute.
 
 ## Develop

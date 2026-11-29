@@ -16,6 +16,8 @@ Item {
 
   property bool opened: false
   property string tab: "search"
+  property string surface: "desktop"
+  readonly property bool onLock: surface === "lock"
   property string target: ""
   property int page: 0
   property int lastPage: 0
@@ -34,6 +36,7 @@ Item {
     if (target !== "all") target = focused ? focused.name : (service ? service.screenNames()[0] : "")
     if (service) {
       service.refreshLocal()
+      service.refreshLockInstalled()
       queryField.text = service.filters.query
       if (!searched) search()
       else if (tab !== "search") showTab(tab)
@@ -129,9 +132,8 @@ Item {
 
   function usedBy(key) {
     if (!service) return ""
-    return Object.keys(service.assignedKeys).filter(function(name) {
-      return service.assignedKeys[name] === key
-    }).join(", ")
+    var keys = onLock ? service.lock.keys : service.assignedKeys
+    return Object.keys(keys).filter(function(name) { return keys[name] === key }).join(", ")
   }
 
   function monitorOptions() {
@@ -227,6 +229,12 @@ Item {
           Flow {
             width: parent.width
             spacing: root.gap * 2
+
+            Choice {
+              options: [{ value: "desktop", label: "Desktop" }, { value: "lock", label: "Lock screen" }]
+              value: root.surface
+              onChanged: function(value) { root.surface = value }
+            }
 
             Choice {
               options: root.monitorOptions()
@@ -387,7 +395,7 @@ Item {
               MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
-                onClicked: root.service.apply(root.targetNames(), root.itemAt(cell.index))
+                onClicked: root.service.apply(root.targetNames(), root.itemAt(cell.index), root.onLock)
               }
 
               Rectangle {
@@ -456,6 +464,7 @@ Item {
 
             Row {
               spacing: Style.spacing.md
+              visible: !root.onLock
               Label { text: "Auto-change"; anchors.verticalCenter: parent.verticalCenter }
               Choice {
                 options: [{ value: "0", label: "Off" }, { value: "15", label: "15m" }, { value: "30", label: "30m" },
@@ -467,6 +476,7 @@ Item {
 
             Row {
               spacing: Style.spacing.md
+              visible: !root.onLock
               Label { text: "from"; anchors.verticalCenter: parent.verticalCenter }
               Choice {
                 options: [{ value: "favorites", label: "Favorites" }, { value: "local", label: "Local" },
@@ -477,7 +487,34 @@ Item {
               Chip { text: "Change now"; onClicked: root.service.rotateNow() }
             }
 
-            Chip { text: "Use theme wallpaper"; onClicked: root.service.reset(root.targetNames()) }
+            Chip {
+              text: root.onLock ? "Use default lock wallpaper" : "Use theme wallpaper"
+              onClicked: root.service.reset(root.targetNames(), root.onLock)
+            }
+
+            Chip {
+              visible: root.onLock
+              text: "Blur"
+              selected: root.service ? root.service.lock.blur : true
+              onClicked: root.service.setLockBlur(!root.service.lock.blur)
+            }
+
+            Chip {
+              visible: root.onLock && root.service && root.service.lockInstalled
+              text: "Preview (click to close)"
+              onClicked: {
+                root.service.previewLock()
+                root.dismiss()
+              }
+            }
+          }
+
+          Label {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            visible: root.onLock && root.service && !root.service.lockInstalled
+            color: Commons.Color.urgent
+            text: "The lock screen will not show these yet. Run lockscreen/lockscreen.sh install from the plugin folder."
           }
 
           Label {

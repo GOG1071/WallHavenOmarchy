@@ -6,7 +6,7 @@ const path = require("node:path")
 
 const source = fs.readFileSync(path.join(__dirname, "..", "model.js"), "utf8").replace(/^\.pragma library$/m, "")
 const M = new Function(source + `;return { ratioFor, defaultFilters, searchUrl, wallhavenItem, localItem,
-  fileNameFor, parseSearch, sanitizeFavorite, sanitizeState, pickRandom, isImagePath }`)()
+  fileNameFor, parseSearch, sanitizeFavorite, sanitizeState, sanitizeLock, pickRandom, isImagePath }`)()
 
 const raw = {
   id: "j32lkq", resolution: "5160x2160",
@@ -95,6 +95,13 @@ test("bad saved state is dropped field by field", () => {
   assert.deepEqual(state.rotate, { minutes: 0, source: "favorites" })
   assert.equal(state.filters.query, "")
   assert.equal(state.filters.anime, true)
+})
+
+test("lock settings keep only image paths and default to blurred", () => {
+  const lock = M.sanitizeLock({ monitors: { "DP-1": "/a.jpg", "DP-2": "/etc/shadow" }, keys: { "DP-1": "wh:abc" } })
+  assert.deepEqual(lock, { monitors: { "DP-1": "/a.jpg" }, keys: { "DP-1": "wh:abc" }, blur: true })
+  assert.equal(M.sanitizeLock({ blur: false }).blur, false)
+  assert.deepEqual(M.sanitizeLock(null), { monitors: {}, keys: {}, blur: true })
 })
 
 test("random pick avoids pictures already on screen when it can", () => {
