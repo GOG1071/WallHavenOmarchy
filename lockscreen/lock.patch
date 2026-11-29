@@ -1,6 +1,22 @@
 --- a/Service.qml
 +++ b/Service.qml
-@@ -56,6 +56,33 @@
+@@ -18,6 +18,15 @@
+   readonly property string userName: Quickshell.env("USER") || Quickshell.env("LOGNAME")
+   readonly property string currentBackgroundLink: stateHome + "/omarchy/current/background"
+ 
++  // Idle display while locked: "dim" fades the lock to dimPercent brightness
++  // with a dark layer, then turns the monitors' backlight to 0 once the fade
++  // is done; "off" turns the monitors off. Set from the wallpaper panel ("Dim when
++  // idle"), stored in lock.json as dim / dimPercent; missing means dim at 10%.
++  property string idleDisplayMode: "dim"
++  property int dimPercent: 10
++  property bool screenDimmed: false
++  readonly property string dimScript: Qt.resolvedUrl("lockdim.sh").toString().replace(/^file:\/\//, "")
++
+   property bool lockRequested: false
+   property bool pendingSessionLock: false
+   property bool authenticatingPassword: false
+@@ -56,6 +65,41 @@
    // The wallpaper file's mtime and size. The lock caches its wallpaper by
    // version, so a file overwritten in place must bump the version too.
    property string backgroundSignature: ""
@@ -17,6 +33,8 @@
 +  function loadOwnPictures(text) {
 +    var pictures = {}
 +    var blur = true
++    var dim = true
++    var percent = 10
 +    try {
 +      var data = JSON.parse(text)
 +      var monitors = (data && data.monitors) || {}
@@ -25,16 +43,22 @@
 +        if (typeof path === "string" && path.charAt(0) === "/" && /\.(jpe?g|png|webp)$/i.test(path)) pictures[name] = path
 +      }
 +      blur = !(data && data.blur === false)
++      dim = !(data && data.dim === false)
++      var p = data ? data.dimPercent : undefined
++      if (typeof p === "number" && Number.isInteger(p) && p >= 0 && p <= 100) percent = p
++      else if (p !== undefined) console.warn("lock: dimPercent must be 0-100, got", JSON.stringify(p))
 +    } catch (e) {
 +      console.warn("lock: ignoring unreadable lock.json:", e)
 +    }
 +    ownPictures = pictures
 +    ownBlur = blur
++    idleDisplayMode = dim ? "dim" : "off"
++    dimPercent = percent
 +  }
    property string lastEvent: "init"
    property string lastEventAt: ""
    readonly property bool videoBackground: Util.isVideoPath(backgroundPath)
-@@ -140,6 +167,7 @@
+@@ -140,6 +184,7 @@
    }
  
    function refreshBackground() {
@@ -42,7 +66,26 @@
      if (!readlinkProc.running) readlinkProc.running = true
    }
  
-@@ -508,7 +536,8 @@
+@@ -255,6 +300,8 @@
+   }
+ 
+   function runWake() {
++    screenDimmed = false
++    backlightDimTimer.stop()
+     if (!wakeProcess.running) wakeProcess.running = true
+     if (lockRequested) armBlankTimer()
+     resumeFingerprint()
+@@ -350,7 +397,9 @@
+ 
+   function runBlank() {
+     pauseFingerprint()
++    screenDimmed = idleDisplayMode === "dim"
+     if (!blankProcess.running) blankProcess.running = true
++    if (screenDimmed) backlightDimTimer.restart()
+   }
+ 
+   function submitPassword(value) {
+@@ -508,7 +557,8 @@
        LockView {
          id: lockView
          anchors.fill: parent
@@ -52,7 +95,16 @@
          videoPosterPath: root.videoPosterPath
          backgroundVersion: root.backgroundVersion
          fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
-@@ -544,7 +573,8 @@
+@@ -523,6 +573,8 @@
+         onSubmitPassword: function(password) { root.submitPassword(password) }
+         onClearFailureRequested: root.failureMessage = ""
+         onWakeRequested: root.runWake()
++        dimmed: root.screenDimmed
++        dimLevel: root.dimPercent
+       }
+ 
+     }
+@@ -544,7 +596,8 @@
  
      LockView {
        anchors.fill: parent
@@ -62,7 +114,7 @@
        videoPosterPath: root.videoPosterPath
        backgroundVersion: root.backgroundVersion
        fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
-@@ -621,7 +651,8 @@
+@@ -621,7 +674,8 @@
      Image {
        required property var modelData
        visible: false
@@ -72,7 +124,50 @@
        sourceSize.width: modelData.width
        sourceSize.height: modelData.height
        fillMode: Image.PreserveAspectCrop
-@@ -872,6 +903,16 @@
+@@ -756,12 +810,40 @@
+ 
+   Process {
+     id: wakeProcess
+-    command: ["bash", "-c", "omarchy-system-wake"]
++    // Undo a DDC dim first; it is a no-op when nothing was dimmed.
++    command: ["bash", "-c", "bash \"$1\" restore; omarchy-system-wake", "wake", root.dimScript]
++  }
++
++  // A reboot or shell restart while dimmed would leave the monitors at the dim
++  // level, so put any saved brightness back when the lock service starts.
++  Process {
++    running: true
++    command: ["bash", root.dimScript, "restore"]
+   }
+ 
++
+   Process {
+     id: blankProcess
+-    command: ["bash", "-c", "omarchy-brightness-keyboard off; omarchy-brightness-display off"]
++    command: root.idleDisplayMode === "dim"
++      ? ["bash", "-c", "omarchy-brightness-keyboard off"]
++      : ["bash", "-c", "omarchy-brightness-keyboard off; omarchy-brightness-display off"]
++  }
++
++  // Monitors change backlight in visible steps, so it only goes down once the
++  // lock's dark layer has finished fading (LockView's dim fade: 2.5 s).
++  Timer {
++    id: backlightDimTimer
++    interval: 2700
++    repeat: false
++    onTriggered: {
++      if (root.screenDimmed && !backlightDimProcess.running)
++        backlightDimProcess.running = true
++    }
++  }
++
++  Process {
++    id: backlightDimProcess
++    command: ["bash", root.dimScript, "dim", "0"]
+   }
+ 
+   Timer {
+@@ -872,6 +954,16 @@
      checkStrandedLock()
    }
  
@@ -89,25 +184,66 @@
    ShellIpc {
      target: "lock"
  
-@@ -889,6 +930,7 @@
+@@ -889,6 +981,9 @@
  
      function status(): string {
        return JSON.stringify({
 +        wallpaperPatch: true,
++        idleDisplay: root.idleDisplayMode,
++        dimPercent: root.dimPercent,
          locked: root.currentlyLocked(),
          requested: root.lockRequested,
          pending: root.pendingSessionLock,
 --- a/LockView.qml
 +++ b/LockView.qml
-@@ -17,6 +17,7 @@
+@@ -1,5 +1,6 @@
+ import QtQuick
+ import QtQuick.Effects
++import Quickshell.Services.Mpris
+ import qs.Commons
+ import qs.Commons as Commons
+ import qs.Ui
+@@ -17,6 +18,11 @@
    property int failedAttempts: 0
    property bool inputEnabled: true
    property bool loadBackground: true
 +  property bool blurred: true
++  // Darkens the lock while the monitors are dimmed for idle.
++  property bool dimmed: false
++  // Brightness to fade to while dimmed, 0-100; 0 is fully black.
++  property int dimLevel: 0
    property string passwordText: ""
    property bool syncingPasswordText: false
  
-@@ -125,11 +126,11 @@
+@@ -44,6 +50,27 @@
+   // A video wallpaper shows its still poster: nothing plays behind the lock.
+   readonly property bool video: Util.isVideoPath(root.backgroundPath)
+ 
++  // Clock and now-playing shown around the password field.
++  property date now: new Date()
++  readonly property var clockLocale: Qt.locale(Commons.I18n.formatLocale)
++  readonly property var mprisPlayers: Mpris.players ? Mpris.players.values : []
++  readonly property var activePlayer: {
++    var players = mprisPlayers
++    for (var i = 0; i < players.length; i++)
++      if (players[i].playbackState === MprisPlaybackState.Playing) return players[i]
++    for (var j = 0; j < players.length; j++)
++      if (players[j].trackTitle && players[j].trackTitle.length > 0) return players[j]
++    return null
++  }
++
++  Timer {
++    interval: 1000
++    running: root.visible
++    repeat: true
++    triggeredOnStart: true
++    onTriggered: root.now = new Date()
++  }
++
+   signal submitPassword(string password)
+   signal passwordTextEdited(string password)
+   signal clearFailureRequested()
+@@ -125,11 +152,11 @@
        anchors.fill: wallpaper
        source: wallpaper
        autoPaddingEnabled: false
@@ -121,3 +257,293 @@
      }
  
      MouseArea {
+@@ -139,6 +166,33 @@
+       onPositionChanged: root.wakeRequested()
+     }
+ 
++    Column {
++      objectName: "lockClock"
++      anchors.bottom: inputField.top
++      anchors.bottomMargin: 48
++      anchors.horizontalCenter: parent.horizontalCenter
++      spacing: 4
++
++      Text {
++        textFormat: Text.PlainText
++        anchors.horizontalCenter: parent.horizontalCenter
++        text: root.now.toLocaleTimeString(root.clockLocale, "HH:mm")
++        color: Commons.Color.lock.text
++        font.family: Style.font.family
++        font.pixelSize: Math.round(Style.font.heading * 6)
++        font.bold: true
++      }
++
++      Text {
++        textFormat: Text.PlainText
++        anchors.horizontalCenter: parent.horizontalCenter
++        text: root.now.toLocaleDateString(root.clockLocale, "dddd, d MMMM")
++        color: Commons.Color.lock.text
++        font.family: Style.font.family
++        font.pixelSize: Math.round(Style.font.heading * 1.5)
++      }
++    }
++
+     BorderSurface {
+       id: inputField
+       width: root.fieldWidth
+@@ -260,5 +314,159 @@
+       font.italic: true
+       horizontalAlignment: Text.AlignHCenter
+     }
++
++    // Media controller: art, track, previous / play-pause / next.
++    Rectangle {
++      id: mediaCard
++      objectName: "lockMediaController"
++      anchors.bottom: parent.bottom
++      anchors.bottomMargin: 64
++      anchors.horizontalCenter: parent.horizontalCenter
++      width: Math.min(parent.width - 64, 460)
++      height: 96
++      radius: Style.cornerRadius
++      color: Commons.Color.lock.background
++      visible: root.activePlayer !== null
++      clip: true
++
++      readonly property var player: root.activePlayer
++      readonly property int buttonSize: 40
++
++      Item {
++        id: mediaArt
++        anchors.left: parent.left
++        anchors.leftMargin: 14
++        anchors.verticalCenter: parent.verticalCenter
++        width: 68
++        height: 68
++
++        SizedImage {
++          anchors.fill: parent
++          crop: true
++          url: mediaCard.player && mediaCard.player.trackArtUrl ? mediaCard.player.trackArtUrl : ""
++          visible: url != ""
++        }
++
++        Text {
++          anchors.centerIn: parent
++          visible: !mediaCard.player || !mediaCard.player.trackArtUrl
++          text: "󰝚"
++          color: Commons.Color.lock.text
++          font.family: Style.font.family
++          font.pixelSize: 40
++        }
++      }
++
++      Column {
++        anchors.left: mediaArt.right
++        anchors.leftMargin: 14
++        anchors.right: mediaButtons.left
++        anchors.rightMargin: 10
++        anchors.verticalCenter: parent.verticalCenter
++        spacing: 4
++
++        Text {
++          textFormat: Text.PlainText
++          width: parent.width
++          text: mediaCard.player && mediaCard.player.trackTitle ? mediaCard.player.trackTitle : (mediaCard.player ? (mediaCard.player.identity || "") : "")
++          color: Commons.Color.lock.text
++          font.family: Style.font.family
++          font.pixelSize: Style.font.heading
++          font.bold: true
++          elide: Text.ElideRight
++        }
++
++        Text {
++          textFormat: Text.PlainText
++          width: parent.width
++          text: mediaCard.player && mediaCard.player.trackArtist ? mediaCard.player.trackArtist : ""
++          visible: text.length > 0
++          color: Commons.Color.lock.placeholder
++          font.family: Style.font.family
++          font.pixelSize: Math.round(Style.font.heading * 0.85)
++          elide: Text.ElideRight
++        }
++      }
++
++      Row {
++        id: mediaButtons
++        anchors.right: parent.right
++        anchors.rightMargin: 12
++        anchors.verticalCenter: parent.verticalCenter
++        spacing: 2
++        // Transport controls keep previous, play, next order in every language.
++        LayoutMirroring.enabled: false
++        LayoutMirroring.childrenInherit: true
++
++        Repeater {
++          model: [
++            { action: "previous", icon: "󰒮" },
++            { action: "toggle", icon: "" },
++            { action: "next", icon: "󰒭" }
++          ]
++
++          Rectangle {
++            id: mediaButton
++            required property var modelData
++            readonly property var p: mediaCard.player
++            readonly property bool usable: !!p && (modelData.action === "previous" ? p.canGoPrevious
++              : modelData.action === "next" ? p.canGoNext
++              : (p.canTogglePlaying || p.canPlay || p.canPause))
++
++            width: mediaCard.buttonSize
++            height: mediaCard.buttonSize
++            radius: width / 2
++            color: buttonArea.containsMouse && usable ? Commons.Color.lock.selection : "transparent"
++            opacity: usable ? 1.0 : 0.4
++
++            Text {
++              anchors.centerIn: parent
++              text: mediaButton.modelData.action === "toggle"
++                ? (mediaButton.p && mediaButton.p.isPlaying ? "󰏤" : "󰐊")
++                : mediaButton.modelData.icon
++              color: Commons.Color.lock.text
++              font.family: Style.font.family
++              font.pixelSize: mediaButton.modelData.action === "toggle" ? 30 : 24
++            }
++
++            MouseArea {
++              id: buttonArea
++              anchors.fill: parent
++              hoverEnabled: true
++              enabled: mediaButton.usable
++              cursorShape: Qt.PointingHandCursor
++              onClicked: {
++                var a = mediaButton.modelData.action
++                if (a === "previous") mediaButton.p.previous()
++                else if (a === "next") mediaButton.p.next()
++                else mediaButton.p.togglePlaying()
++                root.wakeRequested()
++                // Keep typing going to the password field after a click.
++                root.forcePasswordFocus()
++              }
++            }
++          }
++        }
++      }
++    }
++
++    // Drawn last so it covers everything; a Rectangle takes no input, so the
++    // first mouse move or key still reaches the lock and wakes it.
++    Rectangle {
++      objectName: "lockDimOverlay"
++      anchors.fill: parent
++      color: "black"
++      opacity: root.dimmed ? 1 - root.dimLevel / 100 : 0
++      // The whole visible fade: 2.5 s down, 1.2 s back up on wake. The lock
++      // service turns the backlight to 0 once the down fade is done; on the
++      // way back the layer holds 0.3 s while the backlight is restored (a
++      // write takes about 0.25 s), so the fade starts at full backlight.
++      Behavior on opacity {
++        SequentialAnimation {
++          PauseAnimation { duration: root.dimmed ? 0 : 300 }
++          NumberAnimation { duration: root.dimmed ? 2500 : 1200; easing.type: Easing.InOutQuad }
++        }
++      }
++    }
+   }
+ }
+--- a/lockdim.sh
++++ b/lockdim.sh
+@@ -0,0 +1,93 @@
++#!/bin/bash
++# Turn external monitors' backlight down over DDC/CI while the lock screen is
++# fully dark, and put it back on wake. The visible fade is the lock screen's own
++# dark layer: monitors change backlight in coarse steps, so each change here is
++# a single write made while the screen is black and the step cannot be seen.
++#
++#   lockdim.sh dim <percent>   save each monitor's brightness, then set <percent> of its max
++#   lockdim.sh restore         set the saved brightness back (no-op when nothing is saved)
++#
++# The saved values live in ~/.local/state so a reboot while dimmed can still be
++# undone: the lock service runs `restore` when it starts.
++
++set -u
++
++state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/gog1071.lock"
++saved="$state_dir/dim-saved"
++lock="$state_dir/dim.lock"
++cancel="$state_dir/dim.cancel"
++mkdir -p "$state_dir"
++
++log() { echo "lockdim: $*" >&2; }
++
++# Skipping ddcutil's capability checks halves a write to about 0.15 s, which
++# keeps a restore inside the first, still-black moment of the wake fade.
++set_brightness() {
++  ddcutil --bus "$1" --noverify --skip-ddc-checks setvcp 10 "$2" >/dev/null 2>&1 || log "bus $1: could not set brightness $2"
++}
++
++buses() {
++  ddcutil detect --brief 2>/dev/null | awk '/I2C bus:/ { sub("/dev/i2c-", "", $3); print $3 }'
++}
++
++dim() {
++  local percent="$1"
++  [[ $percent =~ ^[0-9]+$ ]] && (( percent >= 0 && percent <= 100 )) || { log "bad percent: $percent"; exit 2; }
++  # Already dimmed: keep the original values, or a second dim would save the dim level.
++  [[ -s $saved ]] && exit 0
++  rm -f "$cancel"
++
++  local tmp="$saved.tmp" bus current max
++  local -a targets=()
++  : >"$tmp"
++  for bus in $(buses); do
++    # "VCP 10 C <current> <max>"
++    read -r _ _ _ current max < <(ddcutil --bus "$bus" getvcp 10 --brief 2>/dev/null) || true
++    if [[ -z ${current:-} || -z ${max:-} ]]; then
++      log "bus $bus: could not read brightness, skipped"
++      continue
++    fi
++    echo "$bus $current" >>"$tmp"
++    targets+=("$bus $(( max * percent / 100 ))")
++  done
++  # A wake during the reads above means the screen is no longer dark: change nothing.
++  if [[ -e $cancel ]]; then
++    rm -f "$tmp" "$cancel"
++    exit 0
++  fi
++  mv "$tmp" "$saved"
++
++  local t target
++  for t in "${targets[@]}"; do
++    read -r bus target <<<"$t"
++    set_brightness "$bus" "$target" &
++  done
++  wait
++}
++
++restore() {
++  [[ -s $saved ]] || { rm -f "$cancel"; exit 0; }
++  local bus value
++  while read -r bus value; do
++    set_brightness "$bus" "$value" &
++  done <"$saved"
++  wait
++  rm -f "$saved" "$cancel"
++}
++
++case "${1:-}" in
++dim)
++  exec 9>"$lock"
++  flock 9
++  dim "${2:-0}"
++  ;;
++restore)
++  # Ask a dim still reading brightness to stand down, then take the lock it
++  # releases. This runs even with nothing saved yet, for exactly that case.
++  touch "$cancel"
++  exec 9>"$lock"
++  flock 9
++  restore
++  ;;
++*) log "usage: lockdim.sh dim <percent> | restore"; exit 2 ;;
++esac

@@ -99,9 +99,16 @@ test("bad saved state is dropped field by field", () => {
 
 test("lock settings keep only image paths and default to blurred", () => {
   const lock = M.sanitizeLock({ monitors: { "DP-1": "/a.jpg", "DP-2": "/etc/shadow" }, keys: { "DP-1": "wh:abc" } })
-  assert.deepEqual(lock, { monitors: { "DP-1": "/a.jpg" }, keys: { "DP-1": "wh:abc" }, blur: true })
+  assert.deepEqual(lock, { monitors: { "DP-1": "/a.jpg" }, keys: { "DP-1": "wh:abc" }, blur: true, dim: true, dimPercent: 10 })
   assert.equal(M.sanitizeLock({ blur: false }).blur, false)
-  assert.deepEqual(M.sanitizeLock(null), { monitors: {}, keys: {}, blur: true })
+  assert.deepEqual(M.sanitizeLock(null), { monitors: {}, keys: {}, blur: true, dim: true, dimPercent: 10 })
+})
+
+test("lock dim setting defaults to dim at 10% and rejects bad levels", () => {
+  assert.equal(M.sanitizeLock({ dim: false }).dim, false)
+  assert.equal(M.sanitizeLock({ dimPercent: 40 }).dimPercent, 40)
+  assert.equal(M.sanitizeLock({ dimPercent: 0 }).dimPercent, 0)
+  for (const bad of [101, -1, 12.5, "40", null]) assert.equal(M.sanitizeLock({ dimPercent: bad }).dimPercent, 10, String(bad))
 })
 
 test("random pick avoids pictures already on screen when it can", () => {

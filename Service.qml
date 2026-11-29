@@ -33,7 +33,7 @@ Item {
   property var filters: Model.defaultFilters()
   property var localItems: []
   property string status: ""
-  property var lock: ({ monitors: {}, keys: {}, blur: true })
+  property var lock: ({ monitors: {}, keys: {}, blur: true, dim: true, dimPercent: 10 })
   property bool lockLoaded: false
   property bool lockInstalled: false
 
@@ -151,11 +151,20 @@ Item {
       delete monitors[name]
       delete keys[name]
     }
-    saveLock({ monitors: monitors, keys: keys, blur: lock.blur })
+    saveLock(Object.assign({}, lock, { monitors: monitors, keys: keys }))
   }
 
   function setLockBlur(blur) {
-    saveLock({ monitors: lock.monitors, keys: lock.keys, blur: blur })
+    saveLock(Object.assign({}, lock, { blur: blur }))
+  }
+
+  // dim false: an idle lock turns the monitors off, as Omarchy does.
+  function setLockDim(dim) {
+    saveLock(Object.assign({}, lock, { dim: dim }))
+  }
+
+  function setLockDimPercent(percent) {
+    saveLock(Object.assign({}, lock, { dimPercent: percent }))
   }
 
   function previewLock() {

@@ -124,11 +124,19 @@ function sanitizeAssignments(paths, itemKeys) {
   return { assignments: assignments, assignedKeys: assignedKeys }
 }
 
-// lock.json, which the patched lock screen reads: monitors and blur.
+// lock.json, which the patched lock screen reads: monitors, blur, and whether
+// an idle lock dims the monitors (to dimPercent) instead of turning them off.
 function sanitizeLock(raw) {
   var data = raw && typeof raw === "object" ? raw : {}
   var clean = sanitizeAssignments(data.monitors, data.keys)
-  return { monitors: clean.assignments, keys: clean.assignedKeys, blur: data.blur !== false }
+  var percent = typeof data.dimPercent === "number" ? data.dimPercent : NaN
+  return {
+    monitors: clean.assignments,
+    keys: clean.assignedKeys,
+    blur: data.blur !== false,
+    dim: data.dim !== false,
+    dimPercent: Number.isInteger(percent) && percent >= 0 && percent <= 100 ? percent : 10
+  }
 }
 
 function sanitizeState(raw) {

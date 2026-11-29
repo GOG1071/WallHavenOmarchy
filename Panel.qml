@@ -499,6 +499,42 @@ Item {
               onClicked: root.service.setLockBlur(!root.service.lock.blur)
             }
 
+            // Off: an idle lock turns the monitors off. On: it dims them instead.
+            Chip {
+              visible: root.onLock
+              text: "Dim when idle"
+              selected: root.service ? root.service.lock.dim : true
+              onClicked: root.service.setLockDim(!root.service.lock.dim)
+            }
+
+            // Dim level, 0-100% of each monitor's maximum brightness. Saved on
+            // release (and per wheel step), not on every drag frame.
+            Row {
+              visible: root.onLock && root.service && root.service.lock.dim
+              spacing: Style.spacing.md
+
+              PanelSlider {
+                id: dimSlider
+                width: Style.space(200)
+                anchors.verticalCenter: parent.verticalCenter
+                minimum: 0
+                maximum: 100
+                step: 1
+                integer: true
+                value: root.service ? root.service.lock.dimPercent : 10
+                trackColor: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.25)
+                fillColor: root.foreground
+                knobColor: root.foreground
+                onReleased: function(v) { root.service.setLockDimPercent(Math.round(v)) }
+              }
+
+              Label {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Style.space(40)
+                text: Math.round(dimSlider.liveValue) + "%"
+              }
+            }
+
             Chip {
               visible: root.onLock && root.service && root.service.lockInstalled
               text: "Preview (click to close)"
