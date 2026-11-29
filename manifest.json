@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "local.wallpaper",
+  "name": "Wallpapers",
+  "version": "0.1.0",
+  "author": "local",
+  "description": "Per-monitor wallpapers with Wallhaven search, favorites, local folder and auto-change",
+  "kinds": ["service", "overlay", "bar-widget"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml",
+    "overlay": "Panel.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Wallpapers",
+    "description": "Open the wallpaper panel",
+    "category": "Appearance",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
