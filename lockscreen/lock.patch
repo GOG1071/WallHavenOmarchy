@@ -243,7 +243,35 @@
    signal submitPassword(string password)
    signal passwordTextEdited(string password)
    signal clearFailureRequested()
-@@ -125,11 +152,11 @@
+@@ -106,30 +133,31 @@
+     anchors.fill: parent
+     color: Commons.Color.background
+ 
+-    BackgroundMedia {
++    // wallpaper-patch: crossfades when the picture changes while locked.
++    Crossfade {
+       id: wallpaper
+       objectName: "lockWallpaper"
+       anchors.fill: parent
+-      path: root.loadBackground ? (root.video ? root.videoPosterPath : root.backgroundPath) : ""
+-      version: root.backgroundVersion
+-      // Decode only once sized, at the lock's own size: an unsized first
+-      // request decoded the file at its native resolution, then again once
+-      // sized. That size is what the lock service keeps decoded ahead of the
+-      // lock, so the first frame has the wallpaper.
++      readonly property string still: root.loadBackground ? (root.video ? root.videoPosterPath : root.backgroundPath) : ""
++      // The same URL and decode size the lock service keeps decoded ahead of
++      // the lock, so the first frame has the wallpaper.
++      source: still && !Util.isVideoPath(still)
++        ? Util.fileUrl(still) + (root.backgroundVersion ? "?v=" + root.backgroundVersion : "") : ""
+       cached: true
+-      constrainDecode: true
+       decodeSize: Qt.size(width, height)
++      fadeEmpty: false
++      duration: Style.duration(840)
+     }
+ 
+     MultiEffect {
        anchors.fill: wallpaper
        source: wallpaper
        autoPaddingEnabled: false
@@ -257,7 +285,7 @@
      }
  
      MouseArea {
-@@ -139,6 +166,33 @@
+@@ -139,6 +167,33 @@
        onPositionChanged: root.wakeRequested()
      }
  
@@ -291,7 +319,7 @@
      BorderSurface {
        id: inputField
        width: root.fieldWidth
-@@ -260,5 +314,159 @@
+@@ -260,5 +315,159 @@
        font.italic: true
        horizontalAlignment: Text.AlignHCenter
      }

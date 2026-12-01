@@ -20,6 +20,7 @@ Plugins run unsandboxed inside the Omarchy shell, so read the code before instal
 - In the panel: pick a monitor (or All), click a picture to set it, star it to keep it.
 - Tabs: Wallhaven search, Favorites, Local (images in ~/WallPaper, up to 3 folders deep).
 - Auto-change draws from Favorites, Local, or the current search.
+- Every change, picked or automatic, crossfades to the new picture.
 
 ## Lock screen
 Optional. Gives each monitor its own lock picture, with blur on or off:
@@ -28,7 +29,8 @@ Optional. Gives each monitor its own lock picture, with blur on or off:
 
 Then pick "Lock screen" in the panel. It clones Omarchy's lock screen into
 `~/.config/omarchy/plugins/<user>.lock/` and applies `lockscreen/lock.patch`, which changes
-only the picture and the blur, not the password or fingerprint code.
+the picture (with its crossfade), the blur, the clock, media controls and idle dimming, not
+the password or fingerprint code. After updating this plugin, run `install` again.
 
 - The clone does not follow Omarchy updates. A post-update hook warns when the original
   changes; run `lockscreen.sh install` again.
@@ -58,5 +60,6 @@ only the picture and the blur, not the password or fingerprint code.
 
 ## Develop
     node --test tests/model.test.js
+    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input tests/tst_crossfade.qml
     omarchy restart shell                     # load code changes
     omarchy plugin disable local.wallpaper    # turn it off
