@@ -487,7 +487,8 @@ Item {
       readonly property string path: root.assignments[modelData.name] || ""
 
       screen: modelData
-      visible: !remapGuard.remapping && path !== "" && picture.status !== Image.Error
+      // Stays mapped while a reset fades the picture out.
+      visible: !remapGuard.remapping && !picture.empty
       anchors { top: true; bottom: true; left: true; right: true }
       color: "transparent"
       exclusionMode: ExclusionMode.Ignore
@@ -502,19 +503,16 @@ Item {
         window: layer
       }
 
-      Image {
+      // Every change, picked or automatic, arrives here through `path`.
+      Crossfade {
         id: picture
         anchors.fill: parent
         source: layer.path ? Util.fileUrl(layer.path) : ""
-        sourceSize.width: Math.ceil(layer.modelData.width * layer.modelData.devicePixelRatio)
-        sourceSize.height: Math.ceil(layer.modelData.height * layer.modelData.devicePixelRatio)
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        retainWhileLoading: true
-        cache: false
-        smooth: true
+        decodeSize: Qt.size(Math.ceil(layer.modelData.width * layer.modelData.devicePixelRatio),
+                            Math.ceil(layer.modelData.height * layer.modelData.devicePixelRatio))
+        duration: Style.duration(840)
         mipmap: true
-        onStatusChanged: if (status === Image.Error) root.status = "Cannot show " + layer.path
+        onFailed: root.status = "Cannot show " + layer.path
       }
     }
   }
