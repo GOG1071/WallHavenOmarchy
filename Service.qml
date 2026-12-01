@@ -29,7 +29,8 @@ Item {
   property var assignments: ({})
   property var assignedKeys: ({})
   property var favorites: []
-  property var rotate: ({ minutes: 0, source: "favorites" })
+  property var rotate: ({ seconds: Model.ROTATE_OFF, source: "favorites" })
+  property var lockRotate: ({ seconds: Model.ROTATE_OFF, source: "favorites" })
   property var filters: Model.defaultFilters()
   property var localItems: []
   property string status: ""
@@ -39,6 +40,7 @@ Item {
 
   property var queue: []
   property var requestSeq: ({})
+  // Monitors still waiting for a search pick: { name, lock }.
   property var rotateScreens: []
 
   // ---- monitors
@@ -83,6 +85,7 @@ Item {
     assignedKeys = state.assignedKeys
     favorites = state.favorites
     rotate = state.rotate
+    lockRotate = state.lockRotate
     filters = state.filters
     loaded = true
   }
@@ -90,7 +93,7 @@ Item {
   function save() {
     if (!loaded) return
     stateFile.setText(JSON.stringify({ assignments: assignments, assignedKeys: assignedKeys,
-      favorites: favorites, rotate: rotate, filters: filters }, null, 2) + "\n")
+      favorites: favorites, rotate: rotate, lockRotate: lockRotate, filters: filters }, null, 2) + "\n")
   }
 
   function setFilters(next) {
@@ -98,8 +101,13 @@ Item {
     save()
   }
 
-  function setRotate(next) {
-    rotate = Object.assign({}, rotate, next)
+  function rotateFor(toLock) {
+    return toLock ? lockRotate : rotate
+  }
+
+  function setRotate(next, toLock) {
+    if (toLock) lockRotate = Object.assign({}, lockRotate, next)
+    else rotate = Object.assign({}, rotate, next)
     save()
   }
 
@@ -269,46 +277,56 @@ Item {
 
   // ---- auto-change
 
-  function rotateNow() {
-    if (rotate.source === "search") {
-      rotateScreens = screenNames()
-      rotateFromSearch()
+  // toLock: change the lock screen pictures instead of the desktop.
+  function rotateNow(toLock) {
+    var source = rotateFor(toLock).source
+    if (source === "search") {
+      var wasIdle = rotateScreens.length === 0
+      rotateScreens = rotateScreens.concat(screenNames().map(function(name) { return { name: name, lock: toLock === true } }))
+      if (wasIdle) rotateFromSearch()
       return
     }
-    if (rotate.source === "local") {
+    if (source === "local") {
       // Rotate once the folder has been read again, so new files take part.
-      findLocal.rotateAfter = true
+      if (findLocal.rotateAfter.indexOf(toLock === true) < 0)
+        findLocal.rotateAfter = findLocal.rotateAfter.concat([toLock === true])
       refreshLocal()
       return
     }
-    rotateFrom(favorites)
+    rotateFrom(favorites, toLock)
   }
 
-  function rotateFrom(list) {
+  function shownKeys(toLock) {
+    return toLock ? lock.keys : assignedKeys
+  }
+
+  function rotateFrom(list, toLock) {
     if (list.length === 0) {
-      status = "Nothing to rotate: " + (rotate.source === "local" ? "~/WallPaper has no images" : "no favorites yet")
+      status = "Nothing to rotate: " + (rotateFor(toLock).source === "local" ? "~/WallPaper has no images" : "no favorites yet")
       return
     }
-    var used = screenNames().map(function(name) { return assignedKeys[name] || "" })
+    var keys = shownKeys(toLock)
+    var used = screenNames().map(function(name) { return keys[name] || "" })
     screenNames().forEach(function(name) {
       var item = Model.pickRandom(list, used)
       used.push(item.key)
-      apply([name], item)
+      apply([name], item, toLock)
     })
   }
 
   // One monitor at a time, each searched with its own shape and size.
   function rotateFromSearch() {
     if (rotateScreens.length === 0) return
-    var name = rotateScreens[0]
+    var target = rotateScreens[0]
+    var name = target.name
     var wanted = Object.assign({}, filters, { sorting: "random" })
     fetch.get(Model.searchUrl(wanted, monitorSize(name), 1, ""), function(result) {
       if (result.error) {
         root.status = result.error
       } else {
-        var item = Model.pickRandom(result.items, [root.assignedKeys[name] || ""])
-        if (item) root.apply([name], item)
-        else root.status = "Auto-change: no results for " + name
+        var item = Model.pickRandom(result.items, [root.shownKeys(target.lock)[name] || ""])
+        if (item) root.apply([name], item, target.lock)
+        else root.status = "Auto-change: no results for " + (target.lock ? "lock screen of " : "") + name
       }
       root.rotateScreens = root.rotateScreens.slice(1)
       Qt.callLater(root.rotateFromSearch)
@@ -387,7 +405,8 @@ Item {
 
   Process {
     id: findLocal
-    property bool rotateAfter: false
+    // Which surfaces to rotate once the folder is read: false desktop, true lock.
+    property var rotateAfter: []
     command: ["bash", "-c",
       'find -L "$1" -maxdepth 3 -type f \\( -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" -o -iname "*.webp" \\) ' +
       '-printf "%T@\\t%p\\n" | sort -rn | head -n 600 | cut -f2-',
@@ -395,18 +414,24 @@ Item {
     stdout: StdioCollector { id: found }
     onExited: {
       root.localItems = String(found.text).split("\n").map(Model.localItem).filter(Boolean)
-      if (rotateAfter) {
-        rotateAfter = false
-        root.rotateFrom(root.localItems)
-      }
+      var pending = rotateAfter
+      rotateAfter = []
+      pending.forEach(function(toLock) { root.rotateFrom(root.localItems, toLock) })
     }
   }
 
   Timer {
-    interval: Math.max(1, root.rotate.minutes) * 60000
-    running: root.loaded && root.rotate.minutes > 0
+    interval: Math.max(Model.ROTATE_MIN_SECONDS, root.rotate.seconds) * 1000
+    running: root.loaded && root.rotate.seconds > 0
     repeat: true
     onTriggered: root.rotateNow()
+  }
+
+  Timer {
+    interval: Math.max(Model.ROTATE_MIN_SECONDS, root.lockRotate.seconds) * 1000
+    running: root.loaded && root.lockRotate.seconds > 0
+    repeat: true
+    onTriggered: root.rotateNow(true)
   }
 
   ShellIpc {
@@ -441,9 +466,14 @@ Item {
       return "ok"
     }
 
+    function nextLock(): string {
+      root.rotateNow(true)
+      return "ok"
+    }
+
     function state(): string {
       return JSON.stringify({ assignments: root.assignments, lock: root.lock.monitors,
-        lockBlur: root.lock.blur, lockInstalled: root.lockInstalled, rotate: root.rotate,
+        lockBlur: root.lock.blur, lockInstalled: root.lockInstalled, rotate: root.rotate, lockRotate: root.lockRotate,
         favorites: root.favorites.length, local: root.localItems.length, status: root.status })
     }
   }

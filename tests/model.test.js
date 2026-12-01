@@ -6,7 +6,7 @@ const path = require("node:path")
 
 const source = fs.readFileSync(path.join(__dirname, "..", "model.js"), "utf8").replace(/^\.pragma library$/m, "")
 const M = new Function(source + `;return { ratioFor, defaultFilters, searchUrl, wallhavenItem, localItem,
-  fileNameFor, parseSearch, sanitizeFavorite, sanitizeState, sanitizeLock, pickRandom, isImagePath }`)()
+  fileNameFor, parseSearch, rotateSeconds, sanitizeFavorite, sanitizeState, sanitizeLock, pickRandom, isImagePath }`)()
 
 const raw = {
   id: "j32lkq", resolution: "5160x2160",
@@ -42,6 +42,18 @@ test("shape and size filters can be turned off; topRange only with toplist", () 
   assert.equal(url.searchParams.has("topRange"), false)
   const top = new URL(M.searchUrl(Object.assign(off, { sorting: "toplist" }), null, 1, ""))
   assert.equal(top.searchParams.get("topRange"), "1M")
+})
+
+test("custom minimum size applies only when native size is off", () => {
+  const atleast = (extra) => new URL(M.searchUrl(Object.assign(M.defaultFilters(), extra),
+    { width: 3840, height: 2160 }, 1, "")).searchParams.get("atleast")
+  assert.equal(atleast({ minWidth: "1920", minHeight: "1080" }), "3840x2160")
+  assert.equal(atleast({ nativeSize: false, minWidth: "1920", minHeight: "1080" }), "1920x1080")
+  assert.equal(atleast({ nativeSize: false, minWidth: " 2560 ", minHeight: "" }), "2560x0")
+  assert.equal(atleast({ nativeSize: false, minWidth: "", minHeight: "" }), null)
+  assert.equal(atleast({ nativeSize: false, minWidth: "-5", minHeight: "1e3" }), null)
+  assert.equal(new URL(M.searchUrl(Object.assign(M.defaultFilters(), { nativeSize: false, minWidth: "800" }),
+    null, 1, "")).searchParams.get("atleast"), "800x0")
 })
 
 test("no category selected searches all categories", () => {
@@ -92,9 +104,35 @@ test("bad saved state is dropped field by field", () => {
   })
   assert.deepEqual(state.assignments, { "DP-1": "/a.jpg" })
   assert.deepEqual(state.favorites, [])
-  assert.deepEqual(state.rotate, { minutes: 0, source: "favorites" })
+  assert.deepEqual(state.rotate, { seconds: -1, source: "favorites" })
+  assert.deepEqual(state.lockRotate, { seconds: -1, source: "favorites" })
   assert.equal(state.filters.query, "")
   assert.equal(state.filters.anime, true)
+})
+
+test("desktop and lock screen auto-change are saved separately", () => {
+  const state = M.sanitizeState({ rotate: { seconds: 90, source: "local" },
+    lockRotate: { seconds: 3600, source: "search" } })
+  assert.deepEqual(state.rotate, { seconds: 90, source: "local" })
+  assert.deepEqual(state.lockRotate, { seconds: 3600, source: "search" })
+  assert.deepEqual(M.sanitizeState({ lockRotate: { seconds: 5, source: "x" } }).lockRotate,
+    { seconds: 15, source: "favorites" })
+  assert.deepEqual(M.sanitizeState({ lockRotate: { seconds: "x" } }).lockRotate,
+    { seconds: -1, source: "favorites" })
+})
+
+test("auto-change seconds: below 0 is off, below 15 becomes 15, junk is rejected", () => {
+  for (const off of ["-1", "-2", "-9999999"]) assert.equal(M.rotateSeconds(off), -1, off)
+  for (const low of ["0", "3", "14", "15"]) assert.equal(M.rotateSeconds(low), 15, low)
+  assert.equal(M.rotateSeconds(" 300 "), 300)
+  assert.equal(M.rotateSeconds(2147483), 2147483)
+  assert.equal(M.rotateSeconds("9999999"), 2147483)
+  for (const bad of ["", "-", "1.5", "abc", null]) assert.equal(M.rotateSeconds(bad), null, String(bad))
+})
+
+test("old minute presets carry over as seconds", () => {
+  assert.deepEqual(M.sanitizeState({ rotate: { minutes: 60, source: "search" } }).rotate, { seconds: 3600, source: "search" })
+  assert.deepEqual(M.sanitizeState({ rotate: { minutes: 0 } }).rotate, { seconds: -1, source: "favorites" })
 })
 
 test("lock settings keep only image paths and default to blurred", () => {

@@ -25,6 +25,8 @@ Item {
   property string seed: ""
   property string searchError: ""
   property bool searched: false
+  // The search the shown results came from: its page-1 URL without the seed.
+  property string searchKey: ""
 
   readonly property var filters: service ? service.filters : Model.defaultFilters()
   readonly property color foreground: Commons.Color.menu.text
@@ -38,6 +40,9 @@ Item {
       service.refreshLocal()
       service.refreshLockInstalled()
       queryField.text = service.filters.query
+      minWidthField.text = service.filters.minWidth
+      minHeightField.text = service.filters.minHeight
+      showRotateSeconds()
       if (!searched) search()
       else if (tab !== "search") showTab(tab)
     }
@@ -78,9 +83,20 @@ Item {
     for (var i = 0; i < list.length; i++) results.append(list[i])
   }
 
+  function currentSearchKey() {
+    return Model.searchUrl(service.filters, searchMonitor(), 1, "")
+  }
+
+  // A monitor change only searches again when it changes the query, which it
+  // does when "Match shape" or "Native size" uses the monitor's shape or size.
+  function searchIfChanged() {
+    if (searchError || currentSearchKey() !== searchKey) search()
+  }
+
   function search() {
     if (!service) return
     searched = true
+    searchKey = currentSearchKey()
     tab = "search"
     page = 0
     lastPage = 0
@@ -119,6 +135,25 @@ Item {
     service.setFilters(change)
     search()
   }
+
+  function refineSize() {
+    var change = { minWidth: minWidthField.text.trim(), minHeight: minHeightField.text.trim() }
+    if (change.minWidth !== filters.minWidth || change.minHeight !== filters.minHeight) refine(change)
+  }
+
+  // Shows the saved auto-change seconds of the surface on screen.
+  function showRotateSeconds() {
+    if (service) secondsField.text = String(service.rotateFor(onLock).seconds)
+  }
+
+  // Saves a valid entry; an invalid one goes back to the saved value.
+  function setRotateSeconds() {
+    var seconds = Model.rotateSeconds(secondsField.text)
+    if (seconds !== null && seconds !== service.rotateFor(onLock).seconds) service.setRotate({ seconds: seconds }, onLock)
+    showRotateSeconds()
+  }
+
+  onOnLockChanged: showRotateSeconds()
 
   function submitQuery() {
     service.setFilters({ query: queryField.text })
@@ -167,6 +202,7 @@ Item {
     function onLoadedChanged() {
       if (root.opened) {
         queryField.text = root.service.filters.query
+        root.showRotateSeconds()
         root.search()
       }
     }
@@ -181,6 +217,15 @@ Item {
 
   component Chip: Button {
     bordered: true
+    foreground: root.foreground
+  }
+
+  // Shown in place of "Native size": a minimum size in pixels, blank for no limit.
+  component SizeField: TextField {
+    visible: !root.filters.nativeSize
+    width: Style.space(110)
+    maximumLength: 5
+    validator: RegularExpressionValidator { regularExpression: /\d{0,5}/ }
     foreground: root.foreground
   }
 
@@ -241,7 +286,7 @@ Item {
               value: root.target
               onChanged: function(value) {
                 root.target = value
-                if (root.tab === "search") root.search()
+                if (root.tab === "search") root.searchIfChanged()
               }
             }
 
@@ -304,6 +349,26 @@ Item {
               spacing: Style.spacing.md
               Chip { text: "Match shape"; selected: root.filters.matchShape; onClicked: root.refine({ matchShape: !root.filters.matchShape }) }
               Chip { text: "Native size"; selected: root.filters.nativeSize; onClicked: root.refine({ nativeSize: !root.filters.nativeSize }) }
+
+              SizeField {
+                id: minWidthField
+                placeholderText: "Min width"
+                text: root.filters.minWidth
+                onEditingFinished: root.refineSize()
+              }
+
+              Label {
+                visible: !root.filters.nativeSize
+                anchors.verticalCenter: parent.verticalCenter
+                text: "×"
+              }
+
+              SizeField {
+                id: minHeightField
+                placeholderText: "Min height"
+                text: root.filters.minHeight
+                onEditingFinished: root.refineSize()
+              }
             }
           }
 
@@ -464,27 +529,28 @@ Item {
 
             Row {
               spacing: Style.spacing.md
-              visible: !root.onLock
               Label { text: "Auto-change"; anchors.verticalCenter: parent.verticalCenter }
-              Choice {
-                options: [{ value: "0", label: "Off" }, { value: "15", label: "15m" }, { value: "30", label: "30m" },
-                          { value: "60", label: "1h" }, { value: "180", label: "3h" }, { value: "1440", label: "1d" }]
-                value: root.service ? String(root.service.rotate.minutes) : "0"
-                onChanged: function(value) { root.service.setRotate({ minutes: Number(value) }) }
+              TextField {
+                id: secondsField
+                width: Style.space(90)
+                maximumLength: 8
+                validator: RegularExpressionValidator { regularExpression: /-?\d{0,7}/ }
+                foreground: root.foreground
+                onEditingFinished: root.setRotateSeconds()
               }
+              Label { text: "s  (-1 off)"; anchors.verticalCenter: parent.verticalCenter }
             }
 
             Row {
               spacing: Style.spacing.md
-              visible: !root.onLock
               Label { text: "from"; anchors.verticalCenter: parent.verticalCenter }
               Choice {
                 options: [{ value: "favorites", label: "Favorites" }, { value: "local", label: "Local" },
                           { value: "search", label: "This search" }]
-                value: root.service ? root.service.rotate.source : "favorites"
-                onChanged: function(value) { root.service.setRotate({ source: value }) }
+                value: root.service ? root.service.rotateFor(root.onLock).source : "favorites"
+                onChanged: function(value) { root.service.setRotate({ source: value }, root.onLock) }
               }
-              Chip { text: "Change now"; onClicked: root.service.rotateNow() }
+              Chip { text: "Change now"; onClicked: root.service.rotateNow(root.onLock) }
             }
 
             Chip {

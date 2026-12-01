@@ -10,7 +10,14 @@ var SORTS = ["relevance", "toplist", "date_added", "random", "views", "favorites
 var TOP_RANGES = ["1d", "3d", "1w", "1M", "3M", "6M", "1y"]
 var COLORS = ["", "cc0000", "ea4c88", "993399", "333399", "0066cc", "66cccc", "669900",
   "ffff00", "ff9900", "996633", "000000", "999999", "ffffff", "424153"]
-var ROTATE_MINUTES = [0, 15, 30, 60, 180, 1440]
+// Auto-change interval in seconds; -1 is off. The floor keeps "This search"
+// well under Wallhaven's 45 requests a minute; the ceiling is what a QML Timer
+// can count in milliseconds.
+var ROTATE_OFF = -1
+var ROTATE_MIN_SECONDS = 15
+var ROTATE_MAX_SECONDS = 2147483
+// Older saves stored one of these minute presets.
+var LEGACY_ROTATE_MINUTES = [0, 15, 30, 60, 180, 1440]
 var ROTATE_SOURCES = ["favorites", "local", "search"]
 var RATIOS = [["32x9", 32 / 9], ["21x9", 21 / 9], ["16x9", 16 / 9], ["16x10", 16 / 10],
   ["4x3", 4 / 3], ["5x4", 5 / 4], ["10x16", 10 / 16], ["9x16", 9 / 16]]
@@ -28,7 +35,14 @@ function ratioFor(width, height) {
 
 function defaultFilters() {
   return { query: "", general: true, anime: false, people: false, sorting: "relevance",
-    topRange: "1M", color: "", matchShape: true, nativeSize: true }
+    topRange: "1M", color: "", matchShape: true, nativeSize: true,
+    minWidth: "", minHeight: "" }
+}
+
+// A typed size side: whole pixels from 1 to 99999, anything else is 0 (no limit).
+function sizeValue(text) {
+  var value = String(text || "").trim()
+  return /^\d{1,5}$/.test(value) ? parseInt(value, 10) : 0
 }
 
 // monitor: { width, height } in physical pixels.
@@ -45,6 +59,11 @@ function searchUrl(filters, monitor, page, seed) {
   if (monitor && monitor.width > 0 && monitor.height > 0) {
     if (filters.matchShape) params.push(["ratios", ratioFor(monitor.width, monitor.height)])
     if (filters.nativeSize) params.push(["atleast", Math.round(monitor.width) + "x" + Math.round(monitor.height)])
+  }
+  if (!filters.nativeSize) {
+    // Custom minimum size; a blank side means no limit on that side.
+    var width = sizeValue(filters.minWidth), height = sizeValue(filters.minHeight)
+    if (width || height) params.push(["atleast", width + "x" + height])
   }
   if (seed && /^[A-Za-z0-9]{6}$/.test(seed)) params.push(["seed", seed])
   params.push(["page", String(Math.max(1, Math.floor(page || 1)))])
@@ -139,12 +158,32 @@ function sanitizeLock(raw) {
   }
 }
 
+// Typed or saved seconds: below 0 is off (-1), 0 up to the floor becomes the
+// floor, over the ceiling becomes the ceiling. Returns null for a non-number.
+function rotateSeconds(value) {
+  var text = String(value === undefined || value === null ? "" : value).trim()
+  if (!/^-?\d{1,7}$/.test(text)) return null
+  var seconds = parseInt(text, 10)
+  if (seconds < 0) return ROTATE_OFF
+  return Math.min(ROTATE_MAX_SECONDS, Math.max(ROTATE_MIN_SECONDS, seconds))
+}
+
+function sanitizeRotate(raw) {
+  var rotate = raw && typeof raw === "object" ? raw : {}
+  var seconds = typeof rotate.seconds === "number" ? rotateSeconds(rotate.seconds) : null
+  if (seconds === null && LEGACY_ROTATE_MINUTES.indexOf(rotate.minutes) >= 0)
+    seconds = rotate.minutes > 0 ? rotate.minutes * 60 : ROTATE_OFF
+  return {
+    seconds: seconds === null ? ROTATE_OFF : seconds,
+    source: ROTATE_SOURCES.indexOf(rotate.source) >= 0 ? rotate.source : "favorites"
+  }
+}
+
 function sanitizeState(raw) {
   var data = raw && typeof raw === "object" ? raw : {}
   var assigned = sanitizeAssignments(data.assignments, data.assignedKeys)
   var favorites = (Array.isArray(data.favorites) ? data.favorites : [])
     .slice(0, MAX_FAVORITES).map(sanitizeFavorite).filter(Boolean)
-  var rotate = data.rotate || {}
   var filters = defaultFilters()
   var saved = data.filters && typeof data.filters === "object" ? data.filters : {}
   Object.keys(filters).forEach(function(key) {
@@ -154,10 +193,9 @@ function sanitizeState(raw) {
     assignments: assigned.assignments,
     assignedKeys: assigned.assignedKeys,
     favorites: favorites,
-    rotate: {
-      minutes: ROTATE_MINUTES.indexOf(rotate.minutes) >= 0 ? rotate.minutes : 0,
-      source: ROTATE_SOURCES.indexOf(rotate.source) >= 0 ? rotate.source : "favorites"
-    },
+    rotate: sanitizeRotate(data.rotate),
+    // The lock screen changes on its own schedule, independent of the desktop.
+    lockRotate: sanitizeRotate(data.lockRotate),
     filters: filters
   }
 }
