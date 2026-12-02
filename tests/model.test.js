@@ -6,7 +6,7 @@ const path = require("node:path")
 
 const source = fs.readFileSync(path.join(__dirname, "..", "model.js"), "utf8").replace(/^\.pragma library$/m, "")
 const M = new Function(source + `;return { ratioFor, defaultFilters, searchUrl, wallhavenItem, localItem,
-  fileNameFor, parseSearch, rotateSeconds, sanitizeFavorite, sanitizeState, sanitizeLock, pickRandom, isImagePath }`)()
+  fileNameFor, parseSearch, rotateSeconds, sanitizeFavorite, sanitizeState, sanitizeLock, pickRandom, isImagePath, selectClick }`)()
 
 const raw = {
   id: "j32lkq", resolution: "5160x2160",
@@ -154,4 +154,23 @@ test("random pick avoids pictures already on screen when it can", () => {
   assert.equal(M.pickRandom(list, ["a"], 0).key, "b")
   assert.equal(M.pickRandom(list, ["a", "b"], 0).key, "a")
   assert.equal(M.pickRandom([], [], 0), null)
+})
+
+test("click selection follows Ctrl and Shift conventions", () => {
+  const keys = ["a", "b", "c", "d", "e"]
+  const keysOf = (r) => Object.keys(r.selection).sort().join("")
+  let r = M.selectClick({}, keys, 1, -1, false, false)
+  assert.equal(keysOf(r), "b"); assert.equal(r.anchor, 1)
+  r = M.selectClick(r.selection, keys, 3, r.anchor, false, true)
+  assert.equal(keysOf(r), "bcd"); assert.equal(r.anchor, 1)
+  r = M.selectClick(r.selection, keys, 0, r.anchor, false, true)
+  assert.equal(keysOf(r), "ab")
+  r = M.selectClick(r.selection, keys, 4, 4, true, false)
+  assert.equal(keysOf(r), "abe"); assert.equal(r.anchor, 4)
+  r = M.selectClick(r.selection, keys, 0, r.anchor, true, false)
+  assert.equal(keysOf(r), "be"); assert.equal(r.anchor, 0)
+  r = M.selectClick({ e: true }, keys, 2, 0, true, true)
+  assert.equal(keysOf(r), "abce")
+  r = M.selectClick({ e: true }, keys, 2, -1, false, true)
+  assert.equal(keysOf(r), "c"); assert.equal(r.anchor, 2)
 })

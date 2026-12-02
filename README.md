@@ -17,7 +17,11 @@ Plugins run unsandboxed inside the Omarchy shell, so read the code before instal
 
 ## Use
 - Bar icon: left click opens the panel, right click changes wallpapers now.
-- In the panel: pick a monitor (or All), click a picture to set it, star it to keep it.
+- In the panel: pick a monitor (or All), double click a picture to set it, star it to keep it.
+- Click selects a picture; Ctrl+click adds or removes one, Shift+click selects a range
+  (Ctrl+Shift+click adds the range). Esc clears the selection.
+- Right click opens a menu for the selected pictures: set on the chosen monitor, spread them
+  across monitors (one per monitor, in order), add to or remove from favorites, select all.
 - Tabs: Wallhaven search, Favorites, Local (images in ~/WallPaper, up to 3 folders deep).
 - Auto-change draws from Favorites, Local, or the current search.
 - Every change, picked or automatic, crossfades to the new picture.

@@ -49,10 +49,14 @@ Item {
     Qt.callLater(function() { queryField.forceActiveFocus() })
   }
 
-  function close() { opened = false }
+  function close() {
+    opened = false
+    menu.open = false
+  }
 
   function dismiss() {
     opened = false
+    menu.open = false
     if (shell && typeof shell.hide === "function") shell.hide((manifest && manifest.id) || "local.wallpaper")
   }
 
@@ -79,6 +83,12 @@ Item {
   }
 
   function fill(list) {
+    menu.open = false
+    // Keep the selection across a refresh of the same list (e.g. unstarring).
+    var kept = {}
+    list.forEach(function(entry) { if (selection[entry.key]) kept[entry.key] = true })
+    selection = kept
+    anchor = -1
     results.clear()
     for (var i = 0; i < list.length; i++) results.append(list[i])
   }
@@ -102,6 +112,8 @@ Item {
     lastPage = 0
     total = 0
     seed = ""
+    menu.open = false
+    clearSelection()
     results.clear()
     loadPage(1)
   }
@@ -163,6 +175,74 @@ Item {
   function itemAt(index) {
     var row = results.get(index)
     return { key: row.key, kind: row.kind, full: row.full, thumb: row.thumb, path: row.path, resolution: row.resolution }
+  }
+
+  // Selected pictures (key -> true) and the Shift-click anchor index.
+  property var selection: ({})
+  property int anchor: -1
+  readonly property int selectedCount: Object.keys(selection).length
+
+  function clearSelection() {
+    selection = ({})
+    anchor = -1
+  }
+
+  function resultKeys() {
+    var keys = []
+    for (var i = 0; i < results.count; i++) keys.push(results.get(i).key)
+    return keys
+  }
+
+  function clickSelect(index, modifiers) {
+    var next = Model.selectClick(selection, resultKeys(), index, anchor,
+      (modifiers & Qt.ControlModifier) !== 0, (modifiers & Qt.ShiftModifier) !== 0)
+    selection = next.selection
+    anchor = next.anchor
+  }
+
+  function selectAll() {
+    var next = {}
+    resultKeys().forEach(function(key) { next[key] = true })
+    selection = next
+  }
+
+  // Selected pictures in grid order.
+  function selectedItems() {
+    var items = []
+    for (var i = 0; i < results.count; i++)
+      if (selection[results.get(i).key]) items.push(itemAt(i))
+    return items
+  }
+
+  function applyItem(item) {
+    service.apply(targetNames(), item, onLock)
+  }
+
+  // One selected picture per monitor, in monitor order.
+  function spreadSelected() {
+    var items = selectedItems()
+    var names = service.screenNames()
+    for (var i = 0; i < Math.min(items.length, names.length); i++) service.apply([names[i]], items[i], onLock)
+  }
+
+  function favoriteSelected(add) {
+    selectedItems().forEach(function(item) {
+      if (service.isFavorite(item.key) !== add) service.toggleFavorite(item)
+    })
+  }
+
+  function anySelectedUnstarred() {
+    return selectedItems().some(function(item) { return !service.isFavorite(item.key) })
+  }
+
+  function targetLabel() {
+    return target === "all" ? "all monitors" : target
+  }
+
+  function openMenu(x, y) {
+    menu.x = Math.max(0, Math.min(x, card.width - menu.width))
+    menu.y = Math.max(0, Math.min(y, card.height - menu.height))
+    menu.open = true
   }
 
   function usedBy(key) {
@@ -229,6 +309,12 @@ Item {
     foreground: root.foreground
   }
 
+  component MenuEntry: Button {
+    width: parent ? parent.width : 0
+    leftAlign: true
+    foreground: root.foreground
+  }
+
   component Choice: ButtonGroup {
     foreground: root.foreground
   }
@@ -264,7 +350,11 @@ Item {
         anchors.fill: parent
         anchors.margins: Style.spacing.panelPadding
         focus: true
-        Keys.onEscapePressed: root.dismiss()
+        Keys.onEscapePressed: {
+          if (menu.open) menu.open = false
+          else if (root.selectedCount > 0) root.clearSelection()
+          else root.dismiss()
+        }
 
         Column {
           id: header
@@ -436,13 +526,14 @@ Item {
 
             readonly property string inUse: root.usedBy(key)
             readonly property bool starred: root.service ? root.service.isFavorite(key) : false
+            readonly property bool picked: root.selection[key] === true
 
             Rectangle {
               anchors.fill: parent
               anchors.margins: Style.spacing.sm
               color: Qt.alpha(root.foreground, 0.06)
-              border.width: cell.inUse !== "" || hover.hovered ? Style.space(2) : 0
-              border.color: cell.inUse !== "" ? Commons.Color.accent : Qt.alpha(root.foreground, 0.5)
+              border.width: cell.picked ? Style.space(4) : cell.inUse !== "" || hover.hovered ? Style.space(2) : 0
+              border.color: cell.picked || cell.inUse !== "" ? Commons.Color.accent : Qt.alpha(root.foreground, 0.5)
 
               Image {
                 anchors.fill: parent
@@ -457,10 +548,34 @@ Item {
 
               HoverHandler { id: hover }
 
+              Rectangle {
+                anchors.fill: parent
+                anchors.margins: Style.space(4)
+                visible: cell.picked
+                color: Qt.alpha(Commons.Color.accent, 0.2)
+              }
+
+              // Click selects (Ctrl toggles, Shift extends), double click
+              // applies, right click opens the menu for the selection.
               MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
-                onClicked: root.service.apply(root.targetNames(), root.itemAt(cell.index), root.onLock)
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: function(mouse) {
+                  menu.open = false
+                  if (mouse.button === Qt.RightButton) {
+                    if (!cell.picked) root.clickSelect(cell.index, 0)
+                    var p = mapToItem(card, mouse.x, mouse.y)
+                    root.openMenu(p.x, p.y)
+                    return
+                  }
+                  root.clickSelect(cell.index, mouse.modifiers)
+                }
+                onDoubleClicked: function(mouse) {
+                  if (mouse.button !== Qt.LeftButton) return
+                  root.clickSelect(cell.index, 0)
+                  root.applyItem(root.itemAt(cell.index))
+                }
               }
 
               Rectangle {
@@ -628,8 +743,89 @@ Item {
               if (root.tab === "search" && root.total > 0) parts.push(results.count + " of " + root.total + " results")
               if (root.tab === "search" && root.searchError) parts.push(root.searchError)
               if (root.service && root.service.status) parts.push(root.service.status)
-              parts.push("Click to set · ☆ to favorite · Esc to close")
+              if (root.selectedCount > 1) parts.push(root.selectedCount + " selected")
+              parts.push("Double click to set · Ctrl/Shift click to select · Right click for more · Esc to close")
               return parts.join("   ·   ")
+            }
+          }
+        }
+      }
+
+      // Catches clicks outside the menu while it is open.
+      MouseArea {
+        anchors.fill: parent
+        visible: menu.open
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: menu.open = false
+      }
+
+      // Right-click menu; every entry acts on the selected pictures.
+      BorderSurface {
+        id: menu
+        property bool open: false
+        readonly property int count: root.selectedCount
+        visible: open && count > 0
+        width: Style.space(260)
+        height: menuColumn.implicitHeight + Style.spacing.sm * 2
+        radius: Style.cornerRadius
+        color: Commons.Color.menu.background
+        borderSpec: Border.surfaceSpec("menu", "border", Commons.Color.menu.border, Math.max(1, Style.space(2)))
+
+        Column {
+          id: menuColumn
+          x: Style.spacing.sm
+          y: Style.spacing.sm
+          width: parent.width - Style.spacing.sm * 2
+
+          MenuEntry {
+            visible: menu.count === 1
+            text: "Set on " + root.targetLabel()
+            onClicked: {
+              menu.open = false
+              root.applyItem(root.selectedItems()[0])
+            }
+          }
+
+          MenuEntry {
+            visible: menu.count > 1 && root.service && root.service.screenNames().length > 1
+            text: "Spread across monitors"
+            onClicked: {
+              menu.open = false
+              root.spreadSelected()
+            }
+          }
+
+          MenuEntry {
+            visible: menu.count > 1
+            text: "Set first on " + root.targetLabel()
+            onClicked: {
+              menu.open = false
+              root.applyItem(root.selectedItems()[0])
+            }
+          }
+
+          MenuEntry {
+            readonly property bool add: menu.open && root.service ? root.anySelectedUnstarred() : true
+            text: (add ? "Add to favorites" : "Remove from favorites") + (menu.count > 1 ? " (" + menu.count + ")" : "")
+            onClicked: {
+              menu.open = false
+              root.favoriteSelected(add)
+            }
+          }
+
+          MenuEntry {
+            text: "Select all"
+            onClicked: {
+              menu.open = false
+              root.selectAll()
+            }
+          }
+
+          MenuEntry {
+            text: "Clear selection"
+            onClicked: {
+              menu.open = false
+              root.clearSelection()
             }
           }
         }

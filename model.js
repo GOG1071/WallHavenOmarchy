@@ -207,3 +207,23 @@ function pickRandom(list, avoid, random) {
   var pool = fresh.length ? fresh : list
   return pool[Math.min(pool.length - 1, Math.floor((random === undefined ? Math.random() : random) * pool.length))]
 }
+
+// Selection after a click on keys[index]. Plain click selects only it, Ctrl
+// toggles it, Shift selects the range from the anchor (Ctrl+Shift adds the
+// range). Returns the new { selection, anchor }; selection maps key -> true.
+function selectClick(selection, keys, index, anchor, ctrl, shift) {
+  var next = {}
+  if (shift && anchor >= 0 && anchor < keys.length) {
+    if (ctrl) Object.keys(selection).forEach(function(key) { next[key] = true })
+    for (var i = Math.min(anchor, index); i <= Math.max(anchor, index); i++) next[keys[i]] = true
+    return { selection: next, anchor: anchor }
+  }
+  if (ctrl) {
+    Object.keys(selection).forEach(function(key) { next[key] = true })
+    if (next[keys[index]]) delete next[keys[index]]
+    else next[keys[index]] = true
+    return { selection: next, anchor: index }
+  }
+  next[keys[index]] = true
+  return { selection: next, anchor: index }
+}
