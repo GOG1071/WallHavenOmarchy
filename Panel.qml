@@ -177,6 +177,8 @@ Item {
     return { key: row.key, kind: row.kind, full: row.full, thumb: row.thumb, path: row.path, resolution: row.resolution }
   }
 
+  property bool settingsOpen: false
+
   // Selected pictures (key -> true) and the Shift-click anchor index.
   property var selection: ({})
   property int anchor: -1
@@ -353,6 +355,7 @@ Item {
         Keys.onEscapePressed: {
           if (menu.open) menu.open = false
           else if (root.selectedCount > 0) root.clearSelection()
+          else if (root.settingsOpen) root.settingsOpen = false
           else root.dismiss()
         }
 
@@ -501,7 +504,8 @@ Item {
           anchors.top: header.bottom
           anchors.bottom: footer.top
           anchors.left: parent.left
-          anchors.right: parent.right
+          anchors.right: root.settingsOpen ? sheet.left : parent.right
+          anchors.rightMargin: root.settingsOpen ? root.gap : 0
           anchors.topMargin: root.gap
           anchors.bottomMargin: root.gap
           clip: true
@@ -632,114 +636,159 @@ Item {
           text: root.emptyText()
         }
 
-        Column {
+        // Settings live in a side sheet so the footer stays one row however
+        // many options are added.
+        BorderSurface {
+          id: sheet
+          visible: root.settingsOpen
+          anchors.top: grid.top
+          anchors.bottom: grid.bottom
+          anchors.right: parent.right
+          width: Math.min(Style.space(400), parent.width * 0.45)
+          radius: Style.cornerRadius
+          color: Qt.alpha(root.foreground, 0.04)
+          borderSpec: Border.surfaceSpec("menu", "border", Commons.Color.menu.border, 1)
+
+          Flickable {
+            id: sheetScroll
+            anchors.fill: parent
+            anchors.margins: Style.spacing.panelPadding
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            contentHeight: sheetColumn.implicitHeight
+
+            Column {
+              id: sheetColumn
+              width: sheetScroll.width
+              spacing: root.gap
+
+              PanelSectionHeader {
+                foreground: root.foreground
+                text: "AUTO-CHANGE · " + (root.onLock ? "LOCK SCREEN" : "DESKTOP")
+              }
+
+              Row {
+                spacing: Style.spacing.md
+                Label { text: "Every"; anchors.verticalCenter: parent.verticalCenter }
+                TextField {
+                  id: secondsField
+                  width: Style.space(90)
+                  maximumLength: 8
+                  validator: RegularExpressionValidator { regularExpression: /-?\d{0,7}/ }
+                  foreground: root.foreground
+                  onEditingFinished: root.setRotateSeconds()
+                }
+                Label { text: "s  (-1 off)"; anchors.verticalCenter: parent.verticalCenter }
+              }
+
+              Row {
+                spacing: Style.spacing.md
+                Label { text: "From"; anchors.verticalCenter: parent.verticalCenter }
+                Choice {
+                  options: [{ value: "favorites", label: "Favorites" }, { value: "local", label: "Local" },
+                            { value: "search", label: "This search" }]
+                  value: root.service ? root.service.rotateFor(root.onLock).source : "favorites"
+                  onChanged: function(value) { root.service.setRotate({ source: value }, root.onLock) }
+                }
+              }
+
+              PanelSectionHeader {
+                foreground: root.foreground
+                text: "RESET"
+              }
+
+              Chip {
+                text: root.onLock ? "Use default lock wallpaper" : "Use theme wallpaper"
+                onClicked: root.service.reset(root.targetNames(), root.onLock)
+              }
+
+              PanelSectionHeader {
+                visible: root.onLock
+                foreground: root.foreground
+                text: "LOCK SCREEN"
+              }
+
+              Flow {
+                visible: root.onLock
+                width: parent.width
+                spacing: Style.spacing.md
+
+                Chip {
+                  text: "Blur"
+                  selected: root.service ? root.service.lock.blur : true
+                  onClicked: root.service.setLockBlur(!root.service.lock.blur)
+                }
+
+                // Off: an idle lock turns the monitors off. On: it dims them instead.
+                Chip {
+                  text: "Dim when idle"
+                  selected: root.service ? root.service.lock.dim : true
+                  onClicked: root.service.setLockDim(!root.service.lock.dim)
+                }
+              }
+
+              // Dim level, 0-100% of each monitor's maximum brightness. Saved on
+              // release (and per wheel step), not on every drag frame.
+              Row {
+                visible: root.onLock && root.service && root.service.lock.dim
+                spacing: Style.spacing.md
+
+                PanelSlider {
+                  id: dimSlider
+                  width: Math.min(Style.space(200), sheetColumn.width - Style.space(60))
+                  anchors.verticalCenter: parent.verticalCenter
+                  minimum: 0
+                  maximum: 100
+                  step: 1
+                  integer: true
+                  value: root.service ? root.service.lock.dimPercent : 10
+                  trackColor: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.25)
+                  fillColor: root.foreground
+                  knobColor: root.foreground
+                  onReleased: function(v) { root.service.setLockDimPercent(Math.round(v)) }
+                }
+
+                Label {
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: Style.space(40)
+                  text: Math.round(dimSlider.liveValue) + "%"
+                }
+              }
+
+              Chip {
+                visible: root.onLock && root.service && root.service.lockInstalled
+                text: "Preview (click to close)"
+                onClicked: {
+                  root.service.previewLock()
+                  root.dismiss()
+                }
+              }
+
+              Label {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                visible: root.onLock && root.service && !root.service.lockInstalled
+                color: Commons.Color.urgent
+                text: "The lock screen will not show these yet. Run lockscreen/lockscreen.sh install from the plugin folder."
+              }
+            }
+          }
+        }
+
+        Row {
           id: footer
           width: parent.width
           anchors.bottom: parent.bottom
           spacing: root.gap
 
-          Flow {
-            width: parent.width
-            spacing: root.gap * 2
-
-            Row {
-              spacing: Style.spacing.md
-              Label { text: "Auto-change"; anchors.verticalCenter: parent.verticalCenter }
-              TextField {
-                id: secondsField
-                width: Style.space(90)
-                maximumLength: 8
-                validator: RegularExpressionValidator { regularExpression: /-?\d{0,7}/ }
-                foreground: root.foreground
-                onEditingFinished: root.setRotateSeconds()
-              }
-              Label { text: "s  (-1 off)"; anchors.verticalCenter: parent.verticalCenter }
-            }
-
-            Row {
-              spacing: Style.spacing.md
-              Label { text: "from"; anchors.verticalCenter: parent.verticalCenter }
-              Choice {
-                options: [{ value: "favorites", label: "Favorites" }, { value: "local", label: "Local" },
-                          { value: "search", label: "This search" }]
-                value: root.service ? root.service.rotateFor(root.onLock).source : "favorites"
-                onChanged: function(value) { root.service.setRotate({ source: value }, root.onLock) }
-              }
-              Chip { text: "Change now"; onClicked: root.service.rotateNow(root.onLock) }
-            }
-
-            Chip {
-              text: root.onLock ? "Use default lock wallpaper" : "Use theme wallpaper"
-              onClicked: root.service.reset(root.targetNames(), root.onLock)
-            }
-
-            Chip {
-              visible: root.onLock
-              text: "Blur"
-              selected: root.service ? root.service.lock.blur : true
-              onClicked: root.service.setLockBlur(!root.service.lock.blur)
-            }
-
-            // Off: an idle lock turns the monitors off. On: it dims them instead.
-            Chip {
-              visible: root.onLock
-              text: "Dim when idle"
-              selected: root.service ? root.service.lock.dim : true
-              onClicked: root.service.setLockDim(!root.service.lock.dim)
-            }
-
-            // Dim level, 0-100% of each monitor's maximum brightness. Saved on
-            // release (and per wheel step), not on every drag frame.
-            Row {
-              visible: root.onLock && root.service && root.service.lock.dim
-              spacing: Style.spacing.md
-
-              PanelSlider {
-                id: dimSlider
-                width: Style.space(200)
-                anchors.verticalCenter: parent.verticalCenter
-                minimum: 0
-                maximum: 100
-                step: 1
-                integer: true
-                value: root.service ? root.service.lock.dimPercent : 10
-                trackColor: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.25)
-                fillColor: root.foreground
-                knobColor: root.foreground
-                onReleased: function(v) { root.service.setLockDimPercent(Math.round(v)) }
-              }
-
-              Label {
-                anchors.verticalCenter: parent.verticalCenter
-                width: Style.space(40)
-                text: Math.round(dimSlider.liveValue) + "%"
-              }
-            }
-
-            Chip {
-              visible: root.onLock && root.service && root.service.lockInstalled
-              text: "Preview (click to close)"
-              onClicked: {
-                root.service.previewLock()
-                root.dismiss()
-              }
-            }
-          }
-
           Label {
-            width: parent.width
-            wrapMode: Text.WordWrap
-            visible: root.onLock && root.service && !root.service.lockInstalled
-            color: Commons.Color.urgent
-            text: "The lock screen will not show these yet. Run lockscreen/lockscreen.sh install from the plugin folder."
-          }
-
-          Label {
-            width: parent.width
+            width: parent.width - changeNow.width - settingsButton.width - parent.spacing * 2
+            anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
             opacity: 0.7
             text: {
               var parts = []
+              if (root.onLock && root.service && !root.service.lockInstalled) parts.push("Lock screen not installed (see Settings)")
               if (root.tab === "search" && root.total > 0) parts.push(results.count + " of " + root.total + " results")
               if (root.tab === "search" && root.searchError) parts.push(root.searchError)
               if (root.service && root.service.status) parts.push(root.service.status)
@@ -747,6 +796,19 @@ Item {
               parts.push("Double click to set · Ctrl/Shift click to select · Right click for more · Esc to close")
               return parts.join("   ·   ")
             }
+          }
+
+          Chip {
+            id: changeNow
+            text: "Change now"
+            onClicked: root.service.rotateNow(root.onLock)
+          }
+
+          Chip {
+            id: settingsButton
+            text: "⚙ Settings"
+            selected: root.settingsOpen
+            onClicked: root.settingsOpen = !root.settingsOpen
           }
         }
       }

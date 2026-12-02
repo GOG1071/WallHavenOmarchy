@@ -23,7 +23,8 @@ Plugins run unsandboxed inside the Omarchy shell, so read the code before instal
 - Right click opens a menu for the selected pictures: set on the chosen monitor, spread them
   across monitors (one per monitor, in order), add to or remove from favorites, select all.
 - Tabs: Wallhaven search, Favorites, Local (images in ~/WallPaper, up to 3 folders deep).
-- Auto-change draws from Favorites, Local, or the current search.
+- ⚙ Settings (bottom right) opens a side sheet: auto-change interval and source, reset, and
+  the lock screen options. Auto-change draws from Favorites, Local, or the current search.
 - Every change, picked or automatic, crossfades to the new picture.
 
 ## Lock screen
