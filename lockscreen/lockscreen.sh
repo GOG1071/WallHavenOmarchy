@@ -92,8 +92,9 @@ install() {
   touch "$marker"
   trap 'echo "lockscreen: install failed, restoring Omarchy lock screen" >&2; remove_clone' EXIT
   patch -p1 --fuzz=0 --quiet -d "$clone" <"$here/lock.patch"
-  # The patched LockView uses the same crossfade as the desktop.
-  cp "$here/../Crossfade.qml" "$clone/"
+  # The patched LockView uses the same crossfade as the desktop, and the
+  # service reads lock.json through the panel's own model.js.
+  cp "$here/../Crossfade.qml" "$here/../model.js" "$clone/"
   upstream_sum >"$marker"
   omarchy restart shell
   wait_for patched_running || fail "the patched lock screen did not load"

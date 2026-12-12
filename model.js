@@ -143,19 +143,37 @@ function sanitizeAssignments(paths, itemKeys) {
   return { assignments: assignments, assignedKeys: assignedKeys }
 }
 
-// lock.json, which the patched lock screen reads: monitors, blur, and whether
-// an idle lock dims the monitors (to dimPercent) instead of turning them off.
+// lock.json, which the patched lock screen reads (it imports this file too).
+// Idle sequence while locked: after dimDelaySeconds the lock fades to dimPercent
+// over dimFadeMs; once the fade is done the monitors' backlight goes to
+// brightnessPercent (DDC), and monitorOffSeconds later they turn off. A step
+// that is switched off is skipped; with dim off, the rest starts after Omarchy's
+// own 5 s idle run-up.
+var LOCK_DEFAULTS = {
+  blur: true, blurPercent: 100,
+  dim: true, dimPercent: 10, dimFadeMs: 2500, dimDelaySeconds: 5,
+  brightness: true, brightnessPercent: 0,
+  monitorOff: false, monitorOffSeconds: 60
+}
+// Allowed [min, max] of each number; anything else (out of range, fractional,
+// not a number) falls back to the default.
+var LOCK_RANGES = {
+  blurPercent: [0, 100], dimPercent: [0, 100], dimFadeMs: [0, 10000], dimDelaySeconds: [1, 3600],
+  brightnessPercent: [0, 100], monitorOffSeconds: [0, 86400]
+}
+
 function sanitizeLock(raw) {
   var data = raw && typeof raw === "object" ? raw : {}
   var clean = sanitizeAssignments(data.monitors, data.keys)
-  var percent = typeof data.dimPercent === "number" ? data.dimPercent : NaN
-  return {
-    monitors: clean.assignments,
-    keys: clean.assignedKeys,
-    blur: data.blur !== false,
-    dim: data.dim !== false,
-    dimPercent: Number.isInteger(percent) && percent >= 0 && percent <= 100 ? percent : 10
-  }
+  var lock = { monitors: clean.assignments, keys: clean.assignedKeys }
+  Object.keys(LOCK_DEFAULTS).forEach(function(key) {
+    var fallback = LOCK_DEFAULTS[key]
+    var value = data[key]
+    var range = LOCK_RANGES[key]
+    if (!range) lock[key] = typeof value === "boolean" ? value : fallback
+    else lock[key] = Number.isInteger(value) && value >= range[0] && value <= range[1] ? value : fallback
+  })
+  return lock
 }
 
 // Typed or saved seconds: below 0 is off (-1), 0 up to the floor becomes the

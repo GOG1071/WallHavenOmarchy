@@ -34,7 +34,7 @@ Item {
   property var filters: Model.defaultFilters()
   property var localItems: []
   property string status: ""
-  property var lock: ({ monitors: {}, keys: {}, blur: true, dim: true, dimPercent: 10 })
+  property var lock: Model.sanitizeLock(null)
   property bool lockLoaded: false
   property bool lockInstalled: false
 
@@ -162,17 +162,9 @@ Item {
     saveLock(Object.assign({}, lock, { monitors: monitors, keys: keys }))
   }
 
-  function setLockBlur(blur) {
-    saveLock(Object.assign({}, lock, { blur: blur }))
-  }
-
-  // dim false: an idle lock turns the monitors off, as Omarchy does.
-  function setLockDim(dim) {
-    saveLock(Object.assign({}, lock, { dim: dim }))
-  }
-
-  function setLockDimPercent(percent) {
-    saveLock(Object.assign({}, lock, { dimPercent: percent }))
+  // changes: any of the lock.json settings in Model.LOCK_DEFAULTS.
+  function setLockOptions(changes) {
+    saveLock(Model.sanitizeLock(Object.assign({}, lock, changes)))
   }
 
   function previewLock() {
@@ -488,7 +480,7 @@ Item {
 
       screen: modelData
       // Stays mapped while a reset fades the picture out.
-      visible: !remapGuard.remapping && !picture.empty
+      visible: !picture.empty
       anchors { top: true; bottom: true; left: true; right: true }
       color: "transparent"
       exclusionMode: ExclusionMode.Ignore
@@ -497,11 +489,6 @@ Item {
       WlrLayershell.namespace: "local-wallpaper"
       WlrLayershell.layer: WlrLayer.Bottom
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-
-      ScreenMoveRemap {
-        id: remapGuard
-        window: layer
-      }
 
       // Every change, picked or automatic, arrives here through `path`.
       Crossfade {

@@ -1,22 +1,32 @@
 --- a/Service.qml
 +++ b/Service.qml
-@@ -18,6 +18,15 @@
+@@ -6,6 +6,7 @@
+ import qs.Commons
+ import qs.Commons as Commons
+ import "FingerprintModel.js" as FingerprintModel
++import "model.js" as WallpaperModel
+ 
+ Item {
+   id: root
+@@ -19,6 +20,17 @@
    readonly property string userName: Quickshell.env("USER") || Quickshell.env("LOGNAME")
    readonly property string currentBackgroundLink: stateHome + "/omarchy/current/background"
  
-+  // Idle display while locked: "dim" fades the lock to dimPercent brightness
-+  // with a dark layer, then turns the monitors' backlight to 0 once the fade
-+  // is done; "off" turns the monitors off. Set from the wallpaper panel ("Dim when
-+  // idle"), stored in lock.json as dim / dimPercent; missing means dim at 10%.
-+  property string idleDisplayMode: "dim"
-+  property int dimPercent: 10
++  // wallpaper-patch: the idle sequence while locked, set in the wallpaper panel
++  // and stored in lock.json (see sanitizeLock in model.js, copied next to this
++  // file). Dim fades the lock to dimPercent over dimFadeMs, dimDelaySeconds
++  // after the last input; then the backlight goes to brightnessPercent over DDC,
++  // and monitorOffSeconds later the monitors turn off.
++  property var lockOptions: WallpaperModel.sanitizeLock(null)
 +  property bool screenDimmed: false
++  // True from the idle run-up firing until the next wake.
++  property bool idleActive: false
 +  readonly property string dimScript: Qt.resolvedUrl("lockdim.sh").toString().replace(/^file:\/\//, "")
 +
    property bool lockRequested: false
    property bool pendingSessionLock: false
    property bool authenticatingPassword: false
-@@ -56,6 +65,41 @@
+@@ -57,6 +69,36 @@
    // The wallpaper file's mtime and size. The lock caches its wallpaper by
    // version, so a file overwritten in place must bump the version too.
    property string backgroundSignature: ""
@@ -30,35 +40,30 @@
 +    return typeof path === "string" && path !== "" ? path : backgroundPath
 +  }
 +
++  // A monitor's own picture is not the desktop's still, so only the theme
++  // wallpaper can share the desktop's decoded cache entry; the rest take the
++  // lock-only key at the lock's size, as the preload below requests them.
++  function wallpaperRequestFor(screen, width, height) {
++    if (lockPathFor(screen) === backgroundPath) return lockWallpaperRequest(screen, width, height)
++    return { version: backgroundVersion, versionPrefix: "lockv", width: width, height: height, shared: false }
++  }
++
 +  function loadOwnPictures(text) {
-+    var pictures = {}
-+    var blur = true
-+    var dim = true
-+    var percent = 10
++    var data = {}
 +    try {
-+      var data = JSON.parse(text)
-+      var monitors = (data && data.monitors) || {}
-+      for (var name in monitors) {
-+        var path = monitors[name]
-+        if (typeof path === "string" && path.charAt(0) === "/" && /\.(jpe?g|png|webp)$/i.test(path)) pictures[name] = path
-+      }
-+      blur = !(data && data.blur === false)
-+      dim = !(data && data.dim === false)
-+      var p = data ? data.dimPercent : undefined
-+      if (typeof p === "number" && Number.isInteger(p) && p >= 0 && p <= 100) percent = p
-+      else if (p !== undefined) console.warn("lock: dimPercent must be 0-100, got", JSON.stringify(p))
++      data = JSON.parse(text)
 +    } catch (e) {
 +      console.warn("lock: ignoring unreadable lock.json:", e)
 +    }
-+    ownPictures = pictures
-+    ownBlur = blur
-+    idleDisplayMode = dim ? "dim" : "off"
-+    dimPercent = percent
++    var options = WallpaperModel.sanitizeLock(data)
++    ownPictures = options.monitors
++    ownBlur = options.blur && options.blurPercent > 0
++    lockOptions = options
 +  }
    property string lastEvent: "init"
    property string lastEventAt: ""
    readonly property bool videoBackground: Util.isVideoPath(backgroundPath)
-@@ -140,6 +184,7 @@
+@@ -148,6 +190,7 @@
    }
  
    function refreshBackground() {
@@ -66,108 +71,143 @@
      if (!readlinkProc.running) readlinkProc.running = true
    }
  
-@@ -255,6 +300,8 @@
+@@ -271,6 +314,10 @@
    }
  
-   function runWake() {
+   function runWake(delayMs) {
++    idleActive = false
 +    screenDimmed = false
-+    backlightDimTimer.stop()
-     if (!wakeProcess.running) wakeProcess.running = true
-     if (lockRequested) armBlankTimer()
-     resumeFingerprint()
-@@ -350,7 +397,9 @@
++    dimDoneTimer.stop()
++    monitorOffTimer.stop()
+     if (lockRequested && fingerprintPaused && fingerprintResumeTimer.running
+         && FingerprintModel.spannedSleep(Date.now() - fingerprintResumeTimer.lastTickMs, fingerprintResumeTimer.interval)) {
+       fingerprintResumeTimer.stop()
+@@ -372,7 +419,18 @@
  
    function runBlank() {
      pauseFingerprint()
-+    screenDimmed = idleDisplayMode === "dim"
++    idleActive = true
++    screenDimmed = lockOptions.dim
      if (!blankProcess.running) blankProcess.running = true
-+    if (screenDimmed) backlightDimTimer.restart()
++    if (screenDimmed) dimDoneTimer.restart()
++    else afterDim()
++  }
++
++  // Runs once the dim fade is done, or straight away with dim off.
++  function afterDim() {
++    if (!idleActive) return
++    if (lockOptions.brightness && !backlightDimProcess.running) backlightDimProcess.running = true
++    if (lockOptions.monitorOff) monitorOffTimer.restart()
    }
  
    function submitPassword(value) {
-@@ -508,7 +557,8 @@
+@@ -534,8 +592,10 @@
        LockView {
          id: lockView
          anchors.fill: parent
+-        readonly property var wallpaperRequest: root.lockWallpaperRequest(lockSurface.screen, width, height)
 -        backgroundPath: root.backgroundPath
++        readonly property var wallpaperRequest: root.wallpaperRequestFor(lockSurface.screen, width, height)
 +        backgroundPath: root.lockPathFor(lockSurface.screen)
 +        blurred: root.ownBlur
++        blurAmount: root.lockOptions.blurPercent / 100
          videoPosterPath: root.videoPosterPath
-         backgroundVersion: root.backgroundVersion
-         fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
-@@ -523,6 +573,8 @@
+         backgroundVersion: wallpaperRequest.version
+         backgroundVersionPrefix: wallpaperRequest.versionPrefix
+@@ -552,6 +612,9 @@
          onSubmitPassword: function(password) { root.submitPassword(password) }
          onClearFailureRequested: root.failureMessage = ""
          onWakeRequested: root.runWake()
 +        dimmed: root.screenDimmed
-+        dimLevel: root.dimPercent
++        dimLevel: root.lockOptions.dimPercent
++        dimFadeMs: root.lockOptions.dimFadeMs
        }
  
      }
-@@ -544,7 +596,8 @@
+@@ -573,8 +636,10 @@
  
      LockView {
        anchors.fill: parent
+-      readonly property var wallpaperRequest: root.lockWallpaperRequest(previewWindow.screen, width, height)
 -      backgroundPath: root.backgroundPath
++      readonly property var wallpaperRequest: root.wallpaperRequestFor(previewWindow.screen, width, height)
 +      backgroundPath: root.lockPathFor(previewWindow.screen)
 +      blurred: root.ownBlur
++      blurAmount: root.lockOptions.blurPercent / 100
        videoPosterPath: root.videoPosterPath
-       backgroundVersion: root.backgroundVersion
-       fingerprintConfigured: root.fingerprintConfigured || root.fingerprintUnavailable
-@@ -621,7 +674,8 @@
-     Image {
-       required property var modelData
+       backgroundVersion: wallpaperRequest.version
+       backgroundVersionPrefix: wallpaperRequest.versionPrefix
+@@ -707,7 +772,9 @@
+       // already owns this still (or is probing its native dimensions at startup).
+       readonly property bool desktopOwnsOutput: root.desktopStillEntry(modelData) !== null || root.desktopStillPending(modelData)
        visible: false
--      source: root.lockWallpaperUrl
-+      source: root.lockPathFor(modelData) === root.backgroundPath ? root.lockWallpaperUrl
-+        : Util.fileUrl(root.lockPathFor(modelData)) + (root.backgroundVersion ? "?v=" + root.backgroundVersion : "")
+-      source: desktopOwnsOutput ? "" : root.lockWallpaperUrl
++      source: root.lockPathFor(modelData) !== root.backgroundPath
++        ? Util.fileUrl(root.lockPathFor(modelData)) + "?lockv=" + root.backgroundVersion
++        : desktopOwnsOutput ? "" : root.lockWallpaperUrl
        sourceSize.width: modelData.width
        sourceSize.height: modelData.height
        fillMode: Image.PreserveAspectCrop
-@@ -756,12 +810,40 @@
+@@ -843,17 +910,55 @@
  
    Process {
      id: wakeProcess
 -    command: ["bash", "-c", "omarchy-system-wake"]
 +    // Undo a DDC dim first; it is a no-op when nothing was dimmed.
 +    command: ["bash", "-c", "bash \"$1\" restore; omarchy-system-wake", "wake", root.dimScript]
-+  }
-+
+   }
+ 
 +  // A reboot or shell restart while dimmed would leave the monitors at the dim
 +  // level, so put any saved brightness back when the lock service starts.
 +  Process {
 +    running: true
 +    command: ["bash", root.dimScript, "restore"]
-   }
- 
++  }
++
 +
    Process {
      id: blankProcess
 -    command: ["bash", "-c", "omarchy-brightness-keyboard off; omarchy-brightness-display off"]
-+    command: root.idleDisplayMode === "dim"
-+      ? ["bash", "-c", "omarchy-brightness-keyboard off"]
-+      : ["bash", "-c", "omarchy-brightness-keyboard off; omarchy-brightness-display off"]
++    command: ["bash", "-c", "omarchy-brightness-keyboard off"]
 +  }
 +
 +  // Monitors change backlight in visible steps, so it only goes down once the
-+  // lock's dark layer has finished fading (LockView's dim fade: 2.5 s).
++  // lock's dark layer has finished fading.
 +  Timer {
-+    id: backlightDimTimer
-+    interval: 2700
++    id: dimDoneTimer
++    interval: root.lockOptions.dimFadeMs + 200
 +    repeat: false
-+    onTriggered: {
-+      if (root.screenDimmed && !backlightDimProcess.running)
-+        backlightDimProcess.running = true
-+    }
++    onTriggered: root.afterDim()
 +  }
 +
 +  Process {
 +    id: backlightDimProcess
-+    command: ["bash", root.dimScript, "dim", "0"]
++    command: ["bash", root.dimScript, "dim", String(root.lockOptions.brightnessPercent)]
++  }
++
++  Timer {
++    id: monitorOffTimer
++    interval: Math.max(1, root.lockOptions.monitorOffSeconds * 1000)
++    repeat: false
++    onTriggered: {
++      if (root.idleActive && !monitorOffProcess.running) monitorOffProcess.running = true
++    }
++  }
++
++  Process {
++    id: monitorOffProcess
++    command: ["bash", "-c", "omarchy-brightness-display off"]
    }
  
    Timer {
-@@ -872,6 +954,16 @@
+     id: idleBlankTimer
+-    readonly property int idleMs: 5000
++    // wallpaper-patch: with dim on, the run-up is the chosen dim delay.
++    readonly property int idleMs: root.lockOptions.dim ? root.lockOptions.dimDelaySeconds * 1000 : 5000
+     // A resume reaches this as soon as the kernel thaws, seconds before the
+     // panel lights (on NVIDIA it waits out a VT switch and a modeset), so the
+     // idle run-up blanked the lock just as it appeared.
+@@ -973,6 +1078,16 @@
      checkStrandedLock()
    }
  
@@ -184,13 +224,13 @@
    ShellIpc {
      target: "lock"
  
-@@ -889,6 +981,9 @@
+@@ -996,6 +1111,9 @@
  
      function status(): string {
        return JSON.stringify({
 +        wallpaperPatch: true,
-+        idleDisplay: root.idleDisplayMode,
-+        dimPercent: root.dimPercent,
++        idleOptions: root.lockOptions,
++        idleActive: root.idleActive,
          locked: root.currentlyLocked(),
          requested: root.lockRequested,
          pending: root.pendingSessionLock,
@@ -203,19 +243,23 @@
  import qs.Commons
  import qs.Commons as Commons
  import qs.Ui
-@@ -17,6 +18,11 @@
+@@ -19,6 +20,15 @@
    property int failedAttempts: 0
    property bool inputEnabled: true
    property bool loadBackground: true
 +  property bool blurred: true
++  // Blur strength while blurred, 0-1.
++  property real blurAmount: 1.0
 +  // Darkens the lock while the monitors are dimmed for idle.
 +  property bool dimmed: false
 +  // Brightness to fade to while dimmed, 0-100; 0 is fully black.
 +  property int dimLevel: 0
++  // How long the fade down to dimLevel takes.
++  property int dimFadeMs: 2500
    property string passwordText: ""
    property bool syncingPasswordText: false
- 
-@@ -44,6 +50,27 @@
+   property bool viewReady: false
+@@ -47,6 +57,27 @@
    // A video wallpaper shows its still poster: nothing plays behind the lock.
    readonly property bool video: Util.isVideoPath(root.backgroundPath)
  
@@ -243,7 +287,7 @@
    signal submitPassword(string password)
    signal passwordTextEdited(string password)
    signal clearFailureRequested()
-@@ -106,30 +133,31 @@
+@@ -120,33 +151,36 @@
      anchors.fill: parent
      color: Commons.Color.background
  
@@ -255,18 +299,24 @@
        anchors.fill: parent
 -      path: root.loadBackground ? (root.video ? root.videoPosterPath : root.backgroundPath) : ""
 -      version: root.backgroundVersion
+-      versionPrefix: root.backgroundVersionPrefix
 -      // Decode only once sized, at the lock's own size: an unsized first
 -      // request decoded the file at its native resolution, then again once
 -      // sized. That size is what the lock service keeps decoded ahead of the
 -      // lock, so the first frame has the wallpaper.
 +      readonly property string still: root.loadBackground ? (root.video ? root.videoPosterPath : root.backgroundPath) : ""
 +      // The same URL and decode size the lock service keeps decoded ahead of
-+      // the lock, so the first frame has the wallpaper.
++      // the lock (BackgroundMedia's URL scheme), so the first frame has the
++      // wallpaper.
 +      source: still && !Util.isVideoPath(still)
-+        ? Util.fileUrl(still) + (root.backgroundVersion ? "?v=" + root.backgroundVersion : "") : ""
++        ? Util.fileUrl(still) + (root.backgroundVersion || root.backgroundVersionPrefix !== "v"
++          ? "?" + root.backgroundVersionPrefix + "=" + root.backgroundVersion : "")
++        : ""
        cached: true
 -      constrainDecode: true
-       decodeSize: Qt.size(width, height)
+       decodeSize: root.wallpaperDecodeSize.width > 0 && root.wallpaperDecodeSize.height > 0
+         ? root.wallpaperDecodeSize
+         : Qt.size(width, height)
 +      fadeEmpty: false
 +      duration: Style.duration(840)
      }
@@ -276,8 +326,9 @@
        source: wallpaper
        autoPaddingEnabled: false
 -      blurEnabled: root.loadBackground && wallpaper.ready
+-      blur: 1.0
 +      blurEnabled: root.blurred && root.loadBackground && wallpaper.ready
-       blur: 1.0
++      blur: root.blurAmount
        blurMax: 128
        blurMultiplier: 1.25
 -      contrast: -0.08
@@ -285,7 +336,7 @@
      }
  
      MouseArea {
-@@ -139,6 +167,33 @@
+@@ -156,6 +190,33 @@
        onPositionChanged: root.wakeRequested()
      }
  
@@ -319,7 +370,7 @@
      BorderSurface {
        id: inputField
        width: root.fieldWidth
-@@ -260,5 +315,159 @@
+@@ -292,5 +353,159 @@
        font.italic: true
        horizontalAlignment: Text.AlignHCenter
      }
@@ -466,14 +517,14 @@
 +      anchors.fill: parent
 +      color: "black"
 +      opacity: root.dimmed ? 1 - root.dimLevel / 100 : 0
-+      // The whole visible fade: 2.5 s down, 1.2 s back up on wake. The lock
-+      // service turns the backlight to 0 once the down fade is done; on the
++      // The whole visible fade: dimFadeMs down, 1.2 s back up on wake. The
++      // lock service lowers the backlight once the down fade is done; on the
 +      // way back the layer holds 0.3 s while the backlight is restored (a
 +      // write takes about 0.25 s), so the fade starts at full backlight.
 +      Behavior on opacity {
 +        SequentialAnimation {
 +          PauseAnimation { duration: root.dimmed ? 0 : 300 }
-+          NumberAnimation { duration: root.dimmed ? 2500 : 1200; easing.type: Easing.InOutQuad }
++          NumberAnimation { duration: root.dimmed ? root.dimFadeMs : 1200; easing.type: Easing.InOutQuad }
 +        }
 +      }
 +    }

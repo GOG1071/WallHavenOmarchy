@@ -167,6 +167,16 @@ Item {
 
   onOnLockChanged: showRotateSeconds()
 
+  function lockOn(key) {
+    return !!(service && service.lock[key])
+  }
+
+  function setLockOption(key, value) {
+    var change = {}
+    change[key] = value
+    service.setLockOptions(change)
+  }
+
   function submitQuery() {
     service.setFilters({ query: queryField.text })
     search()
@@ -319,6 +329,90 @@ Item {
 
   component Choice: ButtonGroup {
     foreground: root.foreground
+  }
+
+  // ---- lock screen settings; key is a lock.json field (Model.LOCK_DEFAULTS),
+  // and the allowed range comes from Model.LOCK_RANGES.
+
+  component LockSwitch: Chip {
+    property string key: ""
+    selected: root.lockOn(key)
+    onClicked: root.setLockOption(key, !root.lockOn(key))
+  }
+
+  // Saved on release (and per wheel step), not on every drag frame. scale:
+  // saved units per shown unit (1000 shows milliseconds as seconds).
+  component LockSlider: Row {
+    id: lockSlider
+    property string key: ""
+    property string title: ""
+    property real scale: 1
+    property real step: 1
+    property int decimals: 0
+    property string unit: "%"
+    readonly property var range: Model.LOCK_RANGES[key] || [0, 100]
+    spacing: Style.spacing.md
+    leftPadding: Style.space(16)
+
+    Label { width: Style.space(70); anchors.verticalCenter: parent.verticalCenter; text: lockSlider.title }
+
+    PanelSlider {
+      id: slider
+      width: Math.max(Style.space(80), Math.min(Style.space(200), (lockSlider.parent ? lockSlider.parent.width : 0) - Style.space(170)))
+      anchors.verticalCenter: parent.verticalCenter
+      minimum: lockSlider.range[0] / lockSlider.scale
+      maximum: lockSlider.range[1] / lockSlider.scale
+      step: lockSlider.step
+      integer: lockSlider.decimals === 0
+      value: root.service ? root.service.lock[lockSlider.key] / lockSlider.scale : minimum
+      trackColor: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.25)
+      fillColor: root.foreground
+      knobColor: root.foreground
+      onReleased: function(v) { root.setLockOption(lockSlider.key, Math.round(v * lockSlider.scale)) }
+    }
+
+    Label {
+      anchors.verticalCenter: parent.verticalCenter
+      text: slider.liveValue.toFixed(lockSlider.decimals) + lockSlider.unit
+    }
+  }
+
+  // Whole seconds; a number outside the range is pulled into it, anything
+  // else goes back to the saved value.
+  component LockSeconds: Row {
+    id: lockSeconds
+    property string key: ""
+    property string title: ""
+    property string suffix: "s"
+    readonly property var range: Model.LOCK_RANGES[key] || [0, 0]
+    spacing: Style.spacing.md
+    leftPadding: Style.space(16)
+
+    readonly property int saved: root.service ? root.service.lock[key] : 0
+
+    function show() {
+      field.text = String(saved)
+    }
+
+    onSavedChanged: show()
+    Component.onCompleted: show()
+
+    Label { width: Style.space(70); anchors.verticalCenter: parent.verticalCenter; text: lockSeconds.title }
+
+    TextField {
+      id: field
+      width: Style.space(90)
+      maximumLength: 5
+      validator: RegularExpressionValidator { regularExpression: /\d{0,5}/ }
+      foreground: root.foreground
+      onEditingFinished: {
+        var n = parseInt(text, 10)
+        if (!isNaN(n)) root.setLockOption(lockSeconds.key, Math.max(lockSeconds.range[0], Math.min(lockSeconds.range[1], n)))
+        lockSeconds.show()
+      }
+    }
+
+    Label { anchors.verticalCenter: parent.verticalCenter; text: lockSeconds.suffix }
   }
 
   OverlayWindow {
@@ -708,50 +802,49 @@ Item {
                 text: "LOCK SCREEN"
               }
 
-              Flow {
+              Column {
                 visible: root.onLock
                 width: parent.width
-                spacing: Style.spacing.md
+                spacing: Style.spacing.sm
 
-                Chip {
-                  text: "Blur"
-                  selected: root.service ? root.service.lock.blur : true
-                  onClicked: root.service.setLockBlur(!root.service.lock.blur)
-                }
-
-                // Off: an idle lock turns the monitors off. On: it dims them instead.
-                Chip {
-                  text: "Dim when idle"
-                  selected: root.service ? root.service.lock.dim : true
-                  onClicked: root.service.setLockDim(!root.service.lock.dim)
-                }
+                LockSwitch { key: "blur"; text: "Blur" }
+                LockSlider { key: "blurPercent"; title: "Amount"; visible: root.lockOn("blur") }
               }
 
-              // Dim level, 0-100% of each monitor's maximum brightness. Saved on
-              // release (and per wheel step), not on every drag frame.
-              Row {
-                visible: root.onLock && root.service && root.service.lock.dim
-                spacing: Style.spacing.md
+              Column {
+                visible: root.onLock
+                width: parent.width
+                spacing: Style.spacing.sm
 
-                PanelSlider {
-                  id: dimSlider
-                  width: Math.min(Style.space(200), sheetColumn.width - Style.space(60))
-                  anchors.verticalCenter: parent.verticalCenter
-                  minimum: 0
-                  maximum: 100
-                  step: 1
-                  integer: true
-                  value: root.service ? root.service.lock.dimPercent : 10
-                  trackColor: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.25)
-                  fillColor: root.foreground
-                  knobColor: root.foreground
-                  onReleased: function(v) { root.service.setLockDimPercent(Math.round(v)) }
+                LockSwitch { key: "dim"; text: "Dim when idle" }
+                LockSlider { key: "dimPercent"; title: "Level"; visible: root.lockOn("dim") }
+                LockSlider {
+                  key: "dimFadeMs"; title: "Fade"; visible: root.lockOn("dim")
+                  scale: 1000; step: 0.1; decimals: 1; unit: " s"
                 }
+                LockSeconds { key: "dimDelaySeconds"; title: "Start"; suffix: "s after idle"; visible: root.lockOn("dim") }
+              }
 
-                Label {
-                  anchors.verticalCenter: parent.verticalCenter
-                  width: Style.space(40)
-                  text: Math.round(dimSlider.liveValue) + "%"
+              // The monitors' own backlight once the lock is idle (after the dim
+              // fade, when dim is on), put back on wake.
+              Column {
+                visible: root.onLock
+                width: parent.width
+                spacing: Style.spacing.sm
+
+                LockSwitch { key: "brightness"; text: "Brightness when idle" }
+                LockSlider { key: "brightnessPercent"; title: "Backlight"; visible: root.lockOn("brightness") }
+              }
+
+              Column {
+                visible: root.onLock
+                width: parent.width
+                spacing: Style.spacing.sm
+
+                LockSwitch { key: "monitorOff"; text: "Monitor off" }
+                LockSeconds {
+                  key: "monitorOffSeconds"; title: "After"; visible: root.lockOn("monitorOff")
+                  suffix: root.lockOn("dim") ? "s once dimmed" : "s idle"
                 }
               }
 

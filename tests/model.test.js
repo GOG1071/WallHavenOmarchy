@@ -135,18 +135,31 @@ test("old minute presets carry over as seconds", () => {
   assert.deepEqual(M.sanitizeState({ rotate: { minutes: 0 } }).rotate, { seconds: -1, source: "favorites" })
 })
 
-test("lock settings keep only image paths and default to blurred", () => {
+test("lock settings keep only image paths and default to blurred and dimmed", () => {
   const lock = M.sanitizeLock({ monitors: { "DP-1": "/a.jpg", "DP-2": "/etc/shadow" }, keys: { "DP-1": "wh:abc" } })
-  assert.deepEqual(lock, { monitors: { "DP-1": "/a.jpg" }, keys: { "DP-1": "wh:abc" }, blur: true, dim: true, dimPercent: 10 })
-  assert.equal(M.sanitizeLock({ blur: false }).blur, false)
-  assert.deepEqual(M.sanitizeLock(null), { monitors: {}, keys: {}, blur: true, dim: true, dimPercent: 10 })
+  const defaults = { blur: true, blurPercent: 100, dim: true, dimPercent: 10, dimFadeMs: 2500, dimDelaySeconds: 5,
+    brightness: true, brightnessPercent: 0, monitorOff: false, monitorOffSeconds: 60 }
+  assert.deepEqual(lock, Object.assign({ monitors: { "DP-1": "/a.jpg" }, keys: { "DP-1": "wh:abc" } }, defaults))
+  assert.deepEqual(M.sanitizeLock(null), Object.assign({ monitors: {}, keys: {} }, defaults))
 })
 
-test("lock dim setting defaults to dim at 10% and rejects bad levels", () => {
-  assert.equal(M.sanitizeLock({ dim: false }).dim, false)
-  assert.equal(M.sanitizeLock({ dimPercent: 40 }).dimPercent, 40)
-  assert.equal(M.sanitizeLock({ dimPercent: 0 }).dimPercent, 0)
-  for (const bad of [101, -1, 12.5, "40", null]) assert.equal(M.sanitizeLock({ dimPercent: bad }).dimPercent, 10, String(bad))
+test("lock switches keep a saved boolean and ignore anything else", () => {
+  for (const key of ["blur", "dim", "brightness", "monitorOff"]) {
+    const flipped = !M.sanitizeLock({})[key]
+    assert.equal(M.sanitizeLock({ [key]: flipped })[key], flipped, key)
+    assert.equal(M.sanitizeLock({ [key]: "no" })[key], !flipped, key)
+  }
+})
+
+test("lock numbers keep in-range integers and fall back otherwise", () => {
+  const cases = { blurPercent: [0, 100, 100], dimPercent: [0, 100, 10], dimFadeMs: [0, 10000, 2500],
+    dimDelaySeconds: [1, 3600, 5], brightnessPercent: [0, 100, 0], monitorOffSeconds: [0, 86400, 60] }
+  for (const [key, [min, max, fallback]] of Object.entries(cases)) {
+    assert.equal(M.sanitizeLock({ [key]: min })[key], min, key + " min")
+    assert.equal(M.sanitizeLock({ [key]: max })[key], max, key + " max")
+    for (const bad of [min - 1, max + 1, 1.5, String(min), null])
+      assert.equal(M.sanitizeLock({ [key]: bad })[key], fallback, key + " " + String(bad))
+  }
 })
 
 test("random pick avoids pictures already on screen when it can", () => {

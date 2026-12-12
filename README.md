@@ -28,7 +28,7 @@ Plugins run unsandboxed inside the Omarchy shell, so read the code before instal
 - Every change, picked or automatic, crossfades to the new picture.
 
 ## Lock screen
-Optional. Gives each monitor its own lock picture, with blur on or off:
+Optional. Gives each monitor its own lock picture, and settings for what an idle lock does:
 
     ~/.config/omarchy/plugins/local.wallpaper/lockscreen/lockscreen.sh install
 
@@ -36,6 +36,15 @@ Then pick "Lock screen" in the panel. It clones Omarchy's lock screen into
 `~/.config/omarchy/plugins/<user>.lock/` and applies `lockscreen/lock.patch`, which changes
 the picture (with its crossfade), the blur, the clock, media controls and idle dimming, not
 the password or fingerprint code. After updating this plugin, run `install` again.
+
+Settings (⚙ with "Lock screen" picked), each with its own switch:
+- Blur: how strong the blur is.
+- Dim when idle: how dark (0% is black), how long the fade takes, and how many seconds
+  without input before it starts.
+- Brightness when idle: the monitors' own backlight (over DDC/CI, needs `ddcutil`) once
+  the dim fade is done, put back on wake.
+- Monitor off: seconds before the monitors turn off, counted from the end of the dim
+  (or from Omarchy's 5 s idle run-up when dim is off).
 
 - The clone does not follow Omarchy updates. A post-update hook warns when the original
   changes; run `lockscreen.sh install` again.
